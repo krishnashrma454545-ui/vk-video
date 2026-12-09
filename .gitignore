@@ -1,0 +1,39 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+out/
+
+# CMake artifacts from in-source configures
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+compile_commands.json
+Makefile
+!vendor/**/Makefile
+
+# Compiled shaders
+*.spv
+
+# Object files and binaries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+
+# Editor / tooling
+.cache/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Node
+node_modules/

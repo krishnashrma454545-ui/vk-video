@@ -1,0 +1,392 @@
+#include "device.hpp"
+#include "GLFW/glfw3.h"
+#include "utils.hpp"
+#include "vulkan/vulkan.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vulkan/vulkan_raii.hpp>
+
+void device::run() {
+  initWindow();
+  initVulkan();
+  mainLoop();
+  cleanup();
+}
+
+void device::initWindow() {
+  glfwInit();
+  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+
+  window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
+}
+
+void device::initVulkan() { createInstance(); }
+
+void device::mainLoop() {
+  while (!glfwWindowShouldClose(window)) {
+    glfwPollEvents();
+  }
+}
+
+void device::cleanup() {
+  glfwDestroyWindow(window);
+  glfwTerminate();
+}
+
+void device::createInstance() {
+  constexpr vk::ApplicationInfo appInfo{
+      .pApplicationName = "vk-video",
+      .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
+      .pEngineName = "video-engine",
+      .engineVersion = VK_MAKE_VERSION(1, 0, 0),
+      .apiVersion = vk::ApiVersion13};
+
+  std::vector<char const *> requiredLayers;
+  if (enableValidationLayers) {
+    requiredLayers.assign(validationLayers.begin(), validationLayers.end());
+  }
+
+  auto layerProperties = context.enumerateInstanceLayerProperties();
+  auto unsupportedLayerIt = std::ranges::find_if(
+      requiredLayers, [&layerProperties](auto const &requiredLayers) {
+        return std::ranges::none_of(
+            layerProperties, [requiredLayers](auto const &layerProperty) {
+              return strcmp(layerProperty.layerName, requiredLayers) == 0;
+            });
+      });
+  if (unsupportedLayerIt != requiredLayers.end()) {
+    throw std::runtime_error("Required layer not supported: " +
+                             std::string(*unsupportedLayerIt));
+  }
+
+  auto requiredExtensions = getRequiredInstanceExtensions();
+  auto extensionProperties = context.enumerateInstanceExtensionProperties();
+  auto unsupportedPropertyIt = std::ranges::find_if(
+      requiredExtensions,
+      [&extensionProperties](auto const &requiredExtension) {
+        return std::ranges::none_of(
+            extensionProperties,
+            [requiredExtension](auto const &extensionProperty) {
+              return strcmp(extensionProperty.extensionName,
+                            requiredExtension) == 0;
+            });
+      });
+
+  if (unsupportedPropertyIt != requiredExtensions.end()) {
+    throw std::runtime_error("Requierd extension not supported not supported" +
+                             std::string(*unsupportedLayerIt));
+  }
+
+  vk::InstanceCreateInfo createInfo{
+      .pApplicationInfo = &appInfo,
+      .enabledLayerCount = static_cast<uint32_t>(requiredLayers.size()),
+      .ppEnabledLayerNames = requiredLayers.data(),
+      .enabledExtensionCount = static_cast<uint32_t>(requiredExtensions.size()),
+      .ppEnabledExtensionNames = requiredExtensions.data(),
+  };
+
+  instance = vk::raii::Instance(context, createInfo);
+}
+
+void device::pickPhysicalDevice() {
+
+  std::vector<vk::raii::PhysicalDevice> physicalDevices =
+      instance.enumeratePhysicalDevices();
+  auto const devIter =
+      std::ranges::find_if(physicalDevices, [&](auto const &physicalDevice) {
+        return isDeviceSuitable(physicalDevice);
+      });
+  if (devIter == physicalDevices.end()) {
+    throw std::runtime_error("failed to find a suitable GPU!");
+  }
+  physicalDevice = *devIter;
+}
+
+bool device::isDeviceSuitable(vk::raii::PhysicalDevice const &physicalDevice) {
+  bool supportsVulkan1_3 =
+      physicalDevice.getProperties().apiVersion >= vk::ApiVersion13;
+
+  auto queueFamilies = physicalDevice.getQueueFamilyProperties();
+  bool supportGraphics =
+      std::ranges::any_of(queueFamilies, [](auto const &qfp) {
+        return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics);
+      });
+
+  auto availableDeviceExtensions =
+      physicalDevice.enumerateDeviceExtensionProperties();
+  bool supportsAllRequiredExtensions = std::ranges::all_of(
+      requiredDeviceExtension,
+      [&availableDeviceExtensions](auto const &requiredDeviceExtension) {
+        return std::ranges::any_of(
+            availableDeviceExtensions,
+            [requiredDeviceExtension](auto const &availableDeviceExtension) {
+              return strcmp(availableDeviceExtension.extensionName,
+                            requiredDeviceExtension) == 0;
+            });
+      });
+
+  auto features = physicalDevice.template getFeatures2<
+      vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features,
+      vk::PhysicalDeviceVulkan13Features,
+      vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+
+  bool supportsRequiredFeatures =
+      features.template get<vk::PhysicalDeviceVulkan11Features>()
+          .shaderDrawParameters &&
+      features.template get<vk::PhysicalDeviceVulkan13Features>()
+          .dynamicRendering &&
+      features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>()
+          .extendedDynamicState;
+
+  return supportsVulkan1_3 && supportGraphics &&
+         supportsAllRequiredExtensions && supportsRequiredFeatures;
+}
+
+void device::pickLocgicalDevice() {
+  std::vector<vk::QueueFamilyProperties> queueFamilyProperties =
+      physicalDevice.getQueueFamilyProperties();
+
+  auto graphicQueueFamilyProperty =
+      std::ranges::find_if(queueFamilyProperties, [](auto const &qfp) {
+        return (qfp.queueFlags & vk::QueueFlagBits::eGraphics) !=
+               static_cast<vk::QueueFlags>(0);
+      });
+  assert(graphicQueueFamilyProperty != queueFamilyProperties.end() &&
+         "No graphic queue family found!");
+
+  auto graphicsIndex = static_cast<uint32_t>(std::distance(
+      queueFamilyProperties.begin(), graphicsQueueFamilyProperty));
+
+  vk::StructureChain<vk::PhysicalDeviceFeature2,
+                     vk::PhysicalDeviceVulkan11Features,
+                     vk::PhysicalDeviceVulkan13Features,
+                     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
+      featureChain = {{},
+                      {.shaderDrawParameters = true},
+                      {.dynamicRendering = true},
+                      {.extendedDynamicState = true}};
+
+  float queuePriority = 0.5f;
+  vk::DeviceQueueCreateInfo deviceQueueCreateInfo{
+      .queueFamilyIndex = graphicsIndex,
+      .queueCount = 1,
+      .pQueuePriorities = &queuePriority};
+
+  vk::DeviceCreateInfo deviceCreateInfo{
+      .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>()
+                    .queueCreateInfoCount = 1,
+      .pQueueCreateInfos = &deviceQueueCreateInfo,
+      .enabledExtensionCount =
+          static_cast<uint32_t>(requiredDeviceExtension.size()),
+      .ppEnabledExtensionNames = requiredDeviceExtension.data(),
+  };
+  device = vk::raii::Device(physicalDevice, deviceCreateInfo);
+  graphicQueue = vk::raii::Queue(device, graphicsIndex, 0);
+}
+
+void device::createSurface() {
+  VkSurfaceKHR _surface;
+  if (glfwCreateWindowSurface(*instance, window, nullptr, &_surface) != 0) {
+    throw std::runtime_error("failed to create window surface!");
+  }
+  surface = vk::raii::SurfaceKHR(instance, _surface);
+}
+
+void device::createSwapChain() {
+  vk::SurfaceCapabilitiesKHR surfaceCapabilties =
+      physicalDevice.getSurfaceCapabilitiesKHR(*surface);
+  swapChainExtent = chooseSwapExtent(surfaceCapabilties);
+  uint32_t minImageCount = chooseSwapMinImageCount(surfaceCapabilties);
+
+  std::vector<vk::SurfaceFormatKHR> availableFormats =
+      physicalDevice.getSurfaceFormatsKHR(*surface);
+  swapChainSurfaceFormat = chooseSwapSurfaceFormat(availableFormats);
+
+  std::vector<vk::PresentModeKHR> availablePresentModes =
+      physicalDevice.getSurfacePresentModesKHR(*surface);
+  vk::PresentModeKHR presentMode = chooseSwapPresentMode(availablePresentModes);
+
+  vk::SwapchainCreateInfoKHR swapChianCreateInfo{
+      .surface = *surface,
+      .minImageCount = minImageCount,
+      .imageFormat = swapChainSurfaceFormat.format,
+      .imageColorSpace = swapChainSurfaceFormat.colorSpace,
+      .imageExtent = swapChainExtent,
+      .imageArrayLayers = 1,
+      .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
+      .imageSharingMode = vk::SharingMode::eExclusive,
+      .preTransform = surfaceCapabilties.currentTransform,
+      .compositeAlpha = presentMode,
+      .presentMode = presentMode,
+      .clipped = true};
+
+  swapChain = vk::raii::SwapchainKHR(device, swapChianCreateInfo);
+  swapChainImages = swapChain.getImages();
+}
+
+void device::createImageViews() {
+  assert(swapChainImageViews.empty());
+  vk::ImageViewCreateInfo imageViewCreateInfo{
+      .viewType = vk::ImageViewType::e2D,
+      .format = swapChainSurfaceFormat.format,
+      .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
+
+  for (auto &image : swapChainImages) {
+    imageViewCreateInfo.image = image;
+    swapChainImageViews.emplace_back(device, imageViewCreateInfo);
+  }
+}
+
+void device::createGraphicsPipeline() {
+  vk::raii::ShaderModule shaderModule =
+      createShaderModule(readFile("shader/basic.spv"));
+
+  vk::PipelineShaderStageCreateInfo vertShaderStageInfo{
+      .stage = vk::ShaderStageFlagBits::eVertex,
+      .module = shaderModule,
+      .pName = "vertMain"};
+
+  vk::PipelineShaderStageCreateInfo fragShaderStageInfo{
+      .stage = vk::ShaderStageFlagBits::eFragment,
+      .module = shaderModule,
+      .pName = "fragmain"};
+
+  vk::PipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo,
+                                                      fragShaderStageInfo};
+
+  vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
+  vk::PipelineInputAssemblyStateCreateInfo inputAssembly{
+      .topology = vk::PrimitiveTopology::eTriangleFan};
+  vk::PipelineViewportStateCreateInfo viewportState{.viewportCount = 1,
+                                                    .scissorCount = 1};
+
+  vk::PipelineRasterizationStateCreateInfo rasterizer{
+      .depthClampEnable = vk::False,
+      .rasterizerDiscardEnable = vk::False,
+      .polygonMode = vk::PolygonMode::eFill,
+      .cullMode = vk::CullModeFlagBits::eBack,
+      .frontFace = vk::FrontFace::eClockwise,
+      .depthBiasEnable = vk::False,
+      .lineWidth = 1.0f};
+
+  vk::PipelineMultisampleStateCreateInfo multisampling{
+      .resterizationSamples = vk::SamplerCountFlagBits::e1,
+      .sampleShadingEnable = vk::False};
+
+  vk::PipelineColorBlendAttachmentState colorBlendAttachment{
+      .blendEnable = vk::False,
+      .colorWriteMask =
+          vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA};
+
+  vk::PipelineColorBlendStateCreateInfo colorBlending{
+      .logicOpEnable = vk::False,
+      .logicOp = vk::LogicOp::eCopy,
+      .attachmentCount = 1,
+      .pAttachments = &colorBlendAttachment};
+
+  std::vector<vk::DynamicState> dynamicStates = {vk::DynamicState::eViewport,
+                                                 vk::DynamicState::eScissor};
+
+  vk::PipelineDynamicStateCreateInfo dynamic{
+      .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+      .pDynamicStates = dynamicStates.data()};
+
+  vk::PipelineLayoutCreateInfo pipelineLayoutInfo{.setLayoutCount = 0,
+                                                  .pushConstantRangeCount = 0};
+  pipelineLayout = vk::raii::PipelineLayout(device, pipelineLayoutInfo);
+
+  vk::PipelineRenderingCreateInfo pipelineRenderingCreateInfo{
+      .colorAttachmentCount = 1,
+      .pColorAttachmentFormats = &swapChainSurfaceFormat.format};
+
+  vk::StructureChain<vk::GraphicsPipelineCreateInfo,
+                     vk::PipelineRenderingCreateInfo>
+      pipelineCreateInfoChain = {
+          {.stageCount = 2,
+           .pStages = shaderStages,
+           .pVertexInputState = &vertexInputInfo,
+           .pInputAssemblyState = &inputAssembly,
+           .pViewportState = &viewportState,
+           .pRasterizationState = &rasterizer,
+           .pMultisampleState = &multisampling,
+           .pColorBlendState = &colorBlending,
+           .pDynamicState = &dynamicStates,
+           .layout = pipelineLayout,
+           .renderPass = nullptr},
+          {.colorAttachmentCount = 1,
+           .pColorAttachmentFormats = &swapChainSurfaceFormat.format}};
+
+  graphicPipeline = vk::raii::Pipeline(
+      device, nullptr,
+      pipelineCreateInfoChain.get<vk::GraphicsPipelineCreateInfo>());
+}
+
+[[nodiscard]] vk::raii::ShaderModule
+createShaderModule(const std::vector<char> &code) const {
+  vk::ShaderModuleCreateInfo createInfo{
+      .codeSize = code.size() * sizeof(char),
+      .pCode = reinterpret_cast<const uint32_t *>(code.data())};
+  vk::raii::ShaderModule shaderModule{device, createInfo};
+
+  return shaderModule;
+}
+
+void device::recordCommandBuffer(uint32_t image) {
+  commandBuffer.begin({});
+
+  transition_image_layout(imageIndex, vk::ImageLayout::eUndefined,
+                          vk::ImageLayout::eColorAttachmentOptimal, {},
+                          vk::AccessFlagBits2::eColorAttachmentWrite,
+                          vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                          vk::PipelineStageFlagBits2::eColorAttachmentOutput, );
+
+  vk::ClearValue clearColor = vk::ClearColorValue(0.0f, 0.0f, 0.0f, 1.0f);
+
+  vk::RenderingAttachmentInfo attachmentInfo = {
+      .imageView = swapChainImageViews[imageIndex],
+      .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+      .loadOp = vk::AttachmentLoadOp::eClear,
+      .storeOp = vk::AttachmentStoreOp::eStore,
+      .clearValue = clearColor};
+
+  vk::RenderingInfo renderingInfo = {
+      .renderArea = {.offset = {0, 0}, .extent = swapChainExtent},
+      .layerCount = 1,
+      .colorAttachmentCount = 1,
+      .pColorAttachments = &attachmentInfo};
+
+  commandBuffer.beginRendering(renderingInfo);
+
+  commandBuffer.endRendering();
+
+  transition_image_layout(imageIndex, vk::ImageLayout::eColorAttachmentOptimal,
+                          vk::ImageLayout::ePresentSrcKHR,
+                          vk::AccessFlagBits2::eColorAttachmentWrite, {},
+                          vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                          vk::PipelineStageFlagBits2::eBottomOfPipe);
+
+  commandBuffer.end();
+};
+
+void device::createCommandPool() {
+  vk::CommandPoolCreateInfo poolInfo{
+      .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+      .queueFamilyIndex = queueIndex};
+
+  commandPool = vk::raii::CommandPool(device, poolInfo);
+}
+
+void device::createCommandBuffer() {
+  vk::CommandBufferAllocateInfo allocInfo{.commandPool = commandPool,
+                                          .level =
+                                              vk::CommandBufferLevel::ePrimary,
+                                          .commandBufferCount = 1};
+
+  commandBuffer = std::move(vk::raii::CommandBuffer(device, allocInfo).front());
+}
