@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <vulkan/vulkan_raii.hpp>
+#include <glm/glm.hpp>
 
 void device::run() {
   initWindow();
@@ -389,4 +390,170 @@ void device::createCommandBuffer() {
                                           .commandBufferCount = 1};
 
   commandBuffer = std::move(vk::raii::CommandBuffer(device, allocInfo).front());
+}
+
+void device::createSyncObject() {
+  presentCompleteSemaphore =
+      vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
+  renderFinishedSemaphore =
+      vk::raii::Semaphore(device, vk::SemaphoreCreateInfo());
+  drawFence =
+      vk::raii::Fence(device, {.flags = vk::FenceCreateFlagBits::eSignaled});
+
+  assert(presentCompleteSemaphore.empty()
+    && renderFinishedSemaphore.empty() &&
+    inFlightFences.empty());
+
+  for (size_t i = 0; i < swapChainImage.size(); i++)
+  {
+    renderFinishedSemaphores.emplace_back(device,vk::SemaphoreCreateInfo());
+  }
+  for(size_t i = 0;i < MAX_FRAMES_IN_FLIGHT;i++)
+  {
+    presentCompleteSemaphore.emplace_back(device,vk::SemaphoreCreateInfo());
+    inFlightFences.emplace_back(device,vk::FenceCreateInfo{.flags = vk::FenceCreateFlagBits::eSignabled});
+  }
+}
+
+void device::DrawFrame() {
+  auto fenceResult = device.waitForFence(*inFlightFences[frameIndex],vk::True,UINT64_MAX);
+  if(fenceResult != vk::Result::eSuccess)
+  {
+    throw std::runtime_error("failed to wait for fence!");
+  }
+
+  auto [result,imageIndex] = swapChain.acquireNextImage(UINT64_MAX
+    ,*presentCompleteSemaphores[frameIndex],nullptr);
+
+  if(result == vk::Result::eErrorOutOfDateKHR)
+  {
+    recreateSwapChain();
+    return;
+  }
+
+  if(result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR)
+  {
+    assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
+    throw std::runtime_error("failed to acquire swap chain image !");
+  }
+
+  device.resetFences(*inFlightFences[frameIndex]);
+
+  commandBuffer[frameIndex].reset();
+  recordCommandBuffer(imageIndex);
+
+  vk::PipelineStageFlags waitDestinationStageMask(vk::PipelineStageFlagBts::eColorAttachmentOutput);
+  const vk::SubmitInfo submitInfo {
+    .waitSemaphoreCount = 1,
+    .pWaitSemaphores = &*presendCompleteSemaphores[frameIndex],
+    .pWaitDstStageMask = &waitDestinationStageMask,
+    .commandBufferCount = 1,
+    .pCommandBuffers = &*commandBuffers[frameIndex],
+    .signalSemaphoreCount = 1,
+    .pSignalSemaphores = &*renderFinishedSemaphores[imageIndex]
+  };
+
+  queue.submit(submitInfo,*inFightFences[frameIndex]);
+
+  const vk::PresentInfoKHR presentInfoKHR{
+    .waitSemaphoreCount = 1,
+    .pWaitSemaphores = &*renderFinishedSemaphores[imageIndex],
+    .swapchainCount = 1,
+    .pSwapChains = &*swapChain,
+    .pImageIndices = &imageIndex
+  };
+
+  result = queue.presentKHR(presentInfoKHR);
+
+  if((result == vk::Result::eSuboptimalKHR) ||
+    (result == vk::Result::eErroOutofDateKHR) ||framebufferResized)
+  {
+     framebufferResized = false;
+     recreateSwapChain();
+  }
+  else
+  {
+    assert(result == vk::Result::eSuccess);
+  }
+  frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
+}
+
+static void framebufferResizeCallback(GLFWwindow* window,int width,int height)
+{
+ auto app  = reinterpret_cast<device*>(glfwGetWindowUserPointer(window));
+ app->framebufferResized = true;
+}
+
+void device::cleanupSwapChain()
+{
+   swapChainImageViews.clear();
+   swapChain = nullptr;
+}
+
+void device::cleanup() {
+   cleanupSwapChain();
+}
+
+void device::recreateSwapChain()
+{
+   device.waitIdle();
+
+   cleanupSwapChain();
+
+   createSwapChain();
+   createImageViews();
+
+   if(result == vk::Result::eErrorOutOfDateKHR)
+     {
+        recreateSwapChain();
+        return;
+     }
+   if(result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR)
+   {
+     assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
+     throw std::runtime_erro
+     r("failed to acquire swap chain image!");
+   }
+
+   int width = 0, height = 0;
+   glfwGetFramebufferSize(window,&width,&height);
+   while((while == 0 || height == 0) && !glfwWindowShouldClose(window))
+   {
+      glfwGetFramebufferSize(window,&width,&height);
+      glfwWaitEvents();
+   }
+   if(glfwWindowShouldClose(window))
+   {
+      return;
+   }
+
+   device.waitIdle();
+}
+
+void device::createVertexBuffer(){
+  vk::BufferCreateInfo bufferInfo{
+    .size = sizeof(vertices[0])  * vertices.size(),
+    .usage = vk::BufferUsageFlagBits::eVertexBuffer,
+    .SharingMode = vk::SharingMode::eExclusive
+  };
+
+  vertexBuffer = vk::raii::Buffer(device,bufferInfo);
+}
+
+uint32_t findMemoryType(uint32_t typeFilter,vk::MemoryPropertyFlags properties) {
+   vk::PhysicalDeviceMemoryProperties memPoperties = physicalDevice.geMemoryProperties();
+
+   for (uint32_t i = 0;i < memPorperties.memoryTypeCount;i++)
+   {
+     if ((typeFilter & (i << i))){
+     return i;
+     }
+   }
+   throw std::runtime_error("failed to find suitable memory type!");
+
+   vk::MemoryAllocateInfo MemoryAllocateInfo{
+     .allocationSize = memRequirements.size;
+       .memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits
+         ,vk::MemoryPopertyFlagBits::eHostVisible | vk::MemoryPopertyFlagBits)
+   };
 }

@@ -145,6 +145,7 @@ private:
   void recordCommandBuffer(uint32_t imageIndex);
   void createCommandPool();
   void createCommandBuffer();
+  void createSyncObject();
 
   void transition_image_layout(uint32_t imageIndex, vk::ImageLayout old_layout,
                                vk::ImageLayout new_layout,
@@ -174,6 +175,10 @@ private:
     commandBuffer.pipelineBarrier2(dependency_info);
   }
 
+  void DrawFrame();
+  void recreateSwapChain();
+  void createVertexBuffer();
+
   GlfwGuard glfwGuard;
   GLFWwindow *window = nullptr;
 
@@ -194,8 +199,16 @@ private:
   vk::raii::Semaphore presentCompleteSemaphore = nullptr;
   vk::raii::Semaphore renderFinishedSemaphore = nullptr;
   vk::raii::Fence drawFence = nullptr;
-  ''
 
-      std::vector<const char *>
-          requiredDeviceExtension = {vk::KHRSwapchainExtensionName};
+  vk::raii::Buffer vertexBuffer = nullptr;
+  vk::raii::DeviceMemory vertexBufferMemory = nullptr;
+
+  uint32_t frameIndex = 0;
+
+  bool frameBufferResized = false;
+
+  std::vector<const char *> requiredDeviceExtension = {
+      vk::KHRSwapchainExtensionName};
+
+  constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 };
