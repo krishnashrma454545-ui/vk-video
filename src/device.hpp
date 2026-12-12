@@ -178,14 +178,27 @@ private:
   void DrawFrame();
   void recreateSwapChain();
   void createVertexBuffer();
+  void copyBuffer(vk::raii::Buffer &srcBuffer, vk::raii::Buffer &dstBuffer,
+                  vk::DeviceSize size);
+  void createDescriptorSetLayout();
+  void createIndexBuffer();
+  void createUniformBuffers();
+  void createDescriptorPool();
 
+  void updateUniformBuffer(uint32_t currentImage);
+  vk::raii::CommandBuffer beginSingleTimeCommands();
+  void endSingleTimeCommands(vk::raii::CommandBuffer &&commandBuffer);
+
+  void createDepthResources();
+
+private:
   GlfwGuard glfwGuard;
-  GLFWwindow *window = nullptr;
+  GLFWwindow *window{nullptr};
 
   vk::raii::Context context;
-  vk::raii::Instance instance = nullptr;
-  vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
-  vk::raii::PhysicalDevice physicalDevice = nullptr;
+  vk::raii::Instance instance{nullptr};
+  vk::raii::DebugUtilsMessengerEXT debugMessenger{nullptr};
+  vk::raii::PhysicalDevice physicalDevice{nullptr};
   vk::raii::Device device{nullptr};
   vk::raii::Queue graphicQueue{nullptr};
   vk::raii::SurfaceKHR surface{nullptr};
@@ -193,15 +206,28 @@ private:
   vk::SurfaceFormatKHR swapChainSurfaceFormat;
   vk::Extent2D swapChainExtent;
   std::vector<vk::raii::ImageView> swapChainImageViews;
-  vk::raii::Pipeline graphicPipeline = nullptr;
-  vk::raii::CommandPool commandPool = nullptr;
-  vk::raii::CommandBuffer commandBuffer = nullptr;
-  vk::raii::Semaphore presentCompleteSemaphore = nullptr;
-  vk::raii::Semaphore renderFinishedSemaphore = nullptr;
-  vk::raii::Fence drawFence = nullptr;
+  vk::raii::Pipeline graphicPipeline{nullptr};
+  vk::raii::CommandPool commandPool = {nullptr};
+  vk::raii::CommandBuffer commandBuffer{nullptr};
+  vk::raii::Semaphore presentCompleteSemaphore{nullptr};
+  vk::raii::Semaphore renderFinishedSemaphore{nullptr};
+  vk::raii::Fence drawFence{nullptr};
 
-  vk::raii::Buffer vertexBuffer = nullptr;
-  vk::raii::DeviceMemory vertexBufferMemory = nullptr;
+  vk::raii::Buffer vertexBuffer{nullptr};
+  vk::raii::DeviceMemory vertexBufferMemory{nullptr};
+  vk::raii::Buffer indexBuffer{nullptr};
+  vk::raii::DeviceMemory indexBufferMemory{nullptr};
+  vk::raii::DescriptorSetLayout descriptorSetLayout{nullptr};
+  vk::raii::PipelineLayout pipelineLayout{nullptr};
+  vk::raii::DescriptorPool descritporPool{nullptr};
+
+  vk::raii::Image depthImage{nullptr};
+  vk::raii::DeviceMemory depthImageMemory{nullptr};
+  vk::raii::ImageView depthImageView{nullptr};
+
+  std::vector<vk::raii::Buffer> uniformBuffers;
+  std::vector<vk::raii::DeviceMemory> uniformBufferMemory;
+  std::vector<void *> uniformBufferMapped;
 
   uint32_t frameIndex = 0;
 

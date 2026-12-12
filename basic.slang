@@ -1,31 +1,35 @@
-static float2 position[3] = float2[] (
-   float2(0.0,-0.5),
-   float2(0.5,0.5),
-   float2(-0.5,0.5)
-);
-
-struct VertexOutput {
-   float3 color;
-   float4 sv_position : SV_Position;
+struct VSInput {
+  float2 inPoss;
+  float3 inColor;
+  float2 inTexCoord;
 };
 
-static float3 colors[3] = float3[](
-   float3(1.0,0.0,0.0),
-   float3(0.0,1.0,0.0),
-   float3(0.0,0.0,1.0)
-);
-
-[shader("vertex")]
-VertexOutput vertMain(uint vid: SV_VertexID) {
-  VertexOutput output;
-  output.sv_position = float4(positions[vid],0.0,1.0);
-  output.color = colors[vid];
-  return output;
+struct UnifromBuffer {
+  float4x4 model;
+  float4x4 view;
+  float4x4 proj;
 }
 
-[shader("fragment)]
-float4 fragMain(VertexOutput inVert) : SV_Target
+ConstantBuffer<UniformBuffer> ubo;
+
+struct VSOutput
 {
-   float3 color = inVert.color;
-   return float4(color,1.0);
+  float4 pos : SV_Position;
+  float fragColor;
+  float fragTexCoord;
+};
+
+[shader("vertex")]
+VSOutput vertMain(VSInput input){
+   VSOutput output;
+   output.pos = mul(ubo.proj,mul(ubo.view,mul(ubo.model,float4(input.inPos,0.0,1.0))
+
+   output.fragColor = input.inColor;
+   output.fragColor = input.inTexCoord;
+   return output;
+}
+
+[shader("fragment")]
+float4 fragMain(VSOutput vertIn): SV_TARGET{
+   return  float4(vertIn.fragTexCoord,0.0,1.0);
 }
