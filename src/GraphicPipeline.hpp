@@ -3,6 +3,8 @@
 
 class GraphicPipeline {
 public:
+  GraphicPipeline();
+  ~GraphicPipeline();
   void init();
   void createGraphicPipeline();
 

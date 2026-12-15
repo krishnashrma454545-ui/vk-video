@@ -1,6 +1,11 @@
 #include "GraphicPipeline.hpp"
+#include "utils.hpp"
 #include "vulkan/vulkan.hpp"
 #include "vulkan/vulkan_raii.hpp"
+
+GraphicPipeline::GraphicPipeline() {}
+
+GraphicPipeline::~GraphicPipeline() {}
 
 void GraphicPipeline::createGraphicPipeline() {
   vk::raii::ShaderModule shaderModule =

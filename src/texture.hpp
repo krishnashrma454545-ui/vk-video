@@ -4,6 +4,8 @@
 
 class texture {
 public:
+  texture();
+  ~texture();
   void createTextureImage();
   void createTextureImageView();
 };
