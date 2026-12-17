@@ -19,7 +19,7 @@ void device::run() {
 }
 
 void device::initWindow() {
-  glfwInit();
+
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
@@ -34,10 +34,7 @@ void device::mainLoop() {
   }
 }
 
-void device::cleanup() {
-  glfwDestroyWindow(window);
-  glfwTerminate();
-}
+void device::cleanup() {}
 
 void device::createInstance() {
   constexpr vk::ApplicationInfo appInfo{
@@ -80,7 +77,7 @@ void device::createInstance() {
 
   if (unsupportedPropertyIt != requiredExtensions.end()) {
     throw std::runtime_error("Requierd extension not supported not supported" +
-                             std::string(*unsupportedLayerIt));
+                             std::string(*unsupportedPropertyIt));
   }
 
   vk::InstanceCreateInfo createInfo{
@@ -160,10 +157,10 @@ void device::pickLocgicalDevice() {
   assert(graphicQueueFamilyProperty != queueFamilyProperties.end() &&
          "No graphic queue family found!");
 
-  auto graphicsIndex = static_cast<uint32_t>(std::distance(
-      queueFamilyProperties.begin(), graphicsQueueFamilyProperty));
+  auto graphicsIndex = static_cast<uint32_t>(
+      std::distance(queueFamilyProperties.begin(), graphicQueueFamilyProperty));
 
-  vk::StructureChain<vk::PhysicalDeviceFeature2,
+  vk::StructureChain<vk::PhysicalDeviceFeatures2,
                      vk::PhysicalDeviceVulkan11Features,
                      vk::PhysicalDeviceVulkan13Features,
                      vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
@@ -179,8 +176,9 @@ void device::pickLocgicalDevice() {
       .pQueuePriorities = &queuePriority};
 
   vk::DeviceCreateInfo deviceCreateInfo{
-      .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>()
-                    .queueCreateInfoCount = 1,
+
+      .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>(),
+      .queueCreteInfoCount = 1,
       .pQueueCreateInfos = &deviceQueueCreateInfo,
       .enabledExtensionCount =
           static_cast<uint32_t>(requiredDeviceExtension.size()),
@@ -222,7 +220,7 @@ void device::createSwapChain() {
       .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
       .imageSharingMode = vk::SharingMode::eExclusive,
       .preTransform = surfaceCapabilties.currentTransform,
-      .compositeAlpha = presentMode,
+      .compositeAlpha = vk::ComppositeAlphaFlagBitsKHR::eOpaque,
       .presentMode = presentMode,
       .clipped = true};
 
@@ -255,7 +253,7 @@ void device::createGraphicsPipeline() {
   vk::PipelineShaderStageCreateInfo fragShaderStageInfo{
       .stage = vk::ShaderStageFlagBits::eFragment,
       .module = shaderModule,
-      .pName = "fragmain"};
+      .pName = "fragMain"};
 
   vk::PipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo,
                                                       fragShaderStageInfo};
@@ -276,7 +274,7 @@ void device::createGraphicsPipeline() {
       .lineWidth = 1.0f};
 
   vk::PipelineMultisampleStateCreateInfo multisampling{
-      .resterizationSamples = vk::SamplerCountFlagBits::e1,
+      .resterizationSamples = vk::SampleCountFlagBits::e1,
       .sampleShadingEnable = vk::False};
 
   vk::PipelineColorBlendAttachmentState colorBlendAttachment{
@@ -329,7 +327,7 @@ void device::createGraphicsPipeline() {
 }
 
 [[nodiscard]] vk::raii::ShaderModule
-createShaderModule(const std::vector<char> &code) const {
+device::createShaderModule(const std::vector<char> &code) const {
   vk::ShaderModuleCreateInfo createInfo{
       .codeSize = code.size() * sizeof(char),
       .pCode = reinterpret_cast<const uint32_t *>(code.data())};
@@ -440,7 +438,7 @@ void device::DrawFrame() {
   recordCommandBuffer(imageIndex);
 
   vk::PipelineStageFlags waitDestinationStageMask(
-      vk::PipelineStageFlagBts::eColorAttachmentOutput);
+      vk::PipelineStageFlagBits::eColorAttachmentOutput);
   const vk::SubmitInfo submitInfo{
       .waitSemaphoreCount = 1,
       .pWaitSemaphores = &*presendCompleteSemaphores[frameIndex],
@@ -462,7 +460,7 @@ void device::DrawFrame() {
   result = queue.presentKHR(presentInfoKHR);
 
   if ((result == vk::Result::eSuboptimalKHR) ||
-      (result == vk::Result::eErroOutofDateKHR) || framebufferResized) {
+      (result == vk::Result::eErrorOutofDateKHR) || framebufferResized) {
     framebufferResized = false;
     recreateSwapChain();
   } else {
@@ -498,7 +496,7 @@ void device::recreateSwapChain() {
   }
   if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
     assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
-    throw std::runtime_erro r("failed to acquire swap chain image!");
+    throw std::runtime_error("failed to acquire swap chain image!");
   }
 
   int width = 0, height = 0;
@@ -517,10 +515,10 @@ void device::recreateSwapChain() {
 void device::createVertexBuffer() {
   vk::DeviceSize bufferSize = sizeof(vertices[0]) * vertices.size();
 
-  auto [stageingBuffer, stagingBufferMemory] =
-      createBuffer(bufferSize, vk::BufferUsageFlagBits::eTansferSrc,
-                   vk::MemoryPropertyFlagsBits::eHostVisible |
-                       vk::MemoryPropertyFlagsBits::eHostCoherent);
+  auto [stagingBuffer, stagingBufferMemory] =
+      createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferDst,
+                   vk::MemoryPropertyFlagBits::eHostVisible |
+                       vk::MemoryPropertyFlagBits::eHostCoherent);
 
   void *dataStaging = stagingBufferMemory.mapMemory(0, bufferSize);
   memcpy(dataStaging, vertices.data(), bufferSize);
@@ -564,7 +562,8 @@ uint32_t findMemoryType(uint32_t typeFilter,
       physicalDevice.geMemoryProperties();
 
   for (uint32_t i = 0; i < memPorperties.memoryTypeCount; i++) {
-    if ((typeFilter & (i << i))) {
+    if ((typeFilter & (i << i)) && (memProperties.memoryTypes[i].propertyFlags &
+                                    properties) == properties) {
       return i;
     }
   }
@@ -589,7 +588,7 @@ void device::createDescriptorSetLayout() {
       {{binding = 0, .descriptorType = vk::DescriptoType::eUniformBuffer,
         .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eVertex},
        {.binding = 1,
-        descriptorType = vk::DscriptorType::eCombinedImageSampler,
+        descriptorType = vk::Descriptor::eCombinedImageSampler,
         .descriptorCount = 1,
         .stageFlags = vk::ShaderStageFlagBits::eFragment}}};
 
@@ -624,140 +623,142 @@ void device::createUniformBuffers() {
           vk::MemoryPopertyFlagBits::eHostVisible | vk::MemoryPopertyFlagBits)
     };
   }
+}
 
-  void updateUniformBuffer(uint32_t currentImage) {
-    static auto startTime = std::chrono::high_resolution_clock::now();
+void updateUniformBuffer(uint32_t currentImage) {
+  static auto startTime = std::chrono::high_resolution_clock::now();
 
-    auto currentTime = std::chrono::high_resolution_clock::now();
-    float time = std::chrono::duration<float, std::chrono::seconds::period>(
-                     currentTime - startTime)
-                     .count();
+  auto currentTime = std::chrono::high_resolution_clock::now();
+  float time = std::chrono::duration<float, std::chrono::seconds::period>(
+                   currentTime - startTime)
+                   .count();
 
-    UniformBufferObject ubo{};
-    ubo.model = rotate(glm::mat4(1.0), time * glm::radians(90.0f),
-                       glm::vec3(0.0f, 0.0f, 1.0f));
-    ubo.view = lookAt(glm : vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f),
-                      glm::vec3(0.0f, 0.0f, 1.0f));
-    ubo.proj = glm::perpective(glm::radians(45.0f),
-                               static_cast<float>(swapChainExtent.width) /
-                                   static_cast<float>(swapChainExtent.height),
-                               1.0f, 10.0f);
-  }
+  UniformBufferObject ubo{};
+  ubo.model = rotate(glm::mat4(1.0), time * glm::radians(90.0f),
+                     glm::vec3(0.0f, 0.0f, 1.0f));
+  ubo.view = lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+                    glm::vec3(0.0f, 0.0f, 1.0f));
+  ubo.proj = glm::perpective(glm::radians(45.0f),
+                             static_cast<float>(swapChainExtent.width) /
+                                 static_cast<float>(swapChainExtent.height),
+                             1.0f, 10.0f);
+}
 
-  void device::createDescriptorPool() {
-    vk::DescriptorPoolSize poolSize{.type = vk::DescriptorType::eUniformBuffer,
-                                    .descriptorCount = MAX_FRAME_IN_FLIGHT};
-
-    vk::DescriptorPoolCreateInfo poolInfo{
-        .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
-        .maxSets = MAX_FRAMES_IN_FLIGHT,
-        .poolSizeCount = 1,
-        .pPoolSizes = &poolSize}
-
-    descriptorPool = vk::raii::DescriptorPool(device, poolInfo);
-  }
-
-  void createDescriptorSets() {
-    std::vector<vk::DescriptorSetLayout> layout(MAX_FRAMES_IN_FLIGHT,
-                                                *descriptorSetLayout);
-    vk::DescriptorSetAllocateInfo allocInfo allocInfo{
-        .descriptorPool = descriptorPool = descriptorPool,
-        .descriptorSetCount = static_cast<uint32_t>(layout.size()),
-        .pSetLayouts = layouts.data()};
-
-    descriptorSets = device.allocateDescriptorSets(allocInfo);
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-      vk::DescriptorBufferInfo bufferInfo{.buffer = uniformBuffer[i],
-                                          .offset = 0,
-                                          .range = sizeof(UniformBufferObject)};
-
-      vk::WriteDescriptorSet descriptorWrite{
-          .dstSet = descriptorSets[i],
-          .dstBinding = 0,
-          .dstArrayElement = 0,
-          .descriptorCount = 1,
-          .descriptorType = vk::DescriptorType::eUniformBuffer,
-          .pBufferInfo = &bufferInfo};
-
-      device.updateDescriptorSets(descriptorWrite, {});
-    }
-  }
-
-  vk::raii::CommandBuffer device::beginSingleTimeCommands() {
-    vk::CommandBufferAllocateInfo allocInfo{
-        .commandPool = commandPool,
-        .level = vk::CommandBufferLevel::ePrimary,
-        .commandBufferCount = 1};
-
-    vk::raii::CommandBuffer commandBuffer =
-        std::move(vk::raii::CommandBuffers(device, allocInfo).front());
-  }
-
-  void endSingleTimeCommands(vk::raii::CommandBuffer && commandBuffer) {
-    commandBuffer.end();
-    vk::SubmitInfo submitInfo{.commandBufferCount = 1,
-                              .pCommandBuffer = &*commandBuffer};
-    queue.submit(submitInfo, nullptr);
-    queue.waitIdle();
-  }
-
-  void transitionImageLayout(
-      vk::raii::CommandBuffer & commandBuffer, const vk::raii::Image &image,
-      vk::ImageLayout oldLayout, vk::ImageLayout newLayout) {
-    .oldLayout = oldLayout, .newLayout = newLayout,
-  }
-
-  void device::createDepthResources() {}
-
-  vk::Format findSupportedFormat(const std::vector<vk::Format> &candidates,
-                                 vk::ImageTiling tiling,
-                                 vk::FormatFeatureFlags features) {
-
-    for (const auto format : candidates) {
-      vk::FormatProperties props = physicalDevice.getFormatProperties(format);
-      if (((tiling == vk::ImageTiling::eLinear) &&
-           ((props.linearTilingFeaturs & features) == features)) ||
-          ((tiling == vk::ImageTiling::eOptimal) &&
-           ((props.optimalTilingFeatures & features) == features))) {
-        return format;
-      }
-    }
-  }
-
-  vk::Format findSupportedFormat(const std::vector<vk::Format> &candidates,
-                                 vk::ImageTiling tiling,
-                                 vk::FormatFeatureFlags features) {
-
-    for (const auto format : candidates) {
-      vk::FormatlProperties props = physicalDevice.getFormatProperties(format);
-
-      {
-        return format;
-      }
-    }
-
-    throw std::runtime_error("failed to find supported fromat");
-  }
-
-  vk::Format findDepthFormat() {
-    return findSupportedFormat(
-        {vk::Format::eD32Sfloat, vk::Format::eD24UnormS8Uint},
-        vk::ImageTiling::eOptimal,
-        vk::FormatFeatureFlagBits::eDepthStencilAttachment);
-
-    std::tie(depthImage, depthImageMemory) =
-        createImage(swapChainExtent.width, swapChainExtent.height, depthFormat,
-                    vk::ImageTiling::eOptimal,
-                    vk::ImageUsageFlagBits::eDepthStencilAttachment,
-                    vk::MemoryPropertyFlagBits::eDeviceLocal);
-
-    depthImageView = createImageView(depthImage, depthFormat,
-                                     vk::ImageAspectFlagBits::eDepth);
-
-    vk::RenderingAttachmentInfo depthAttachmentInfo = {
-        .imageView = depthImageView,
-        .imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
-        .loadOp = vk::AttachmentLoadOp::eClear,
-        .storeOp = vk::AttachmentStoreOp::eDontCare,
-        .clearValue = clearDepth}
+void device::createDescriptorPool() {
+  vk::DescriptorPoolSize poolSize {
+    .type = vk::DescriptorType::eUniformBuffer,
+    .descriptorCount = MAX_FRAME_IN_FLIGHT;
   };
+
+  vk::DescriptorPoolCreateInfo poolInfo{
+      .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
+      .maxSets = MAX_FRAMES_IN_FLIGHT,
+      .poolSizeCount = 1,
+      .pPoolSizes = &poolSize};
+
+  descriptorPool = vk::raii::DescriptorPool(device, poolInfo);
+}
+
+void createDescriptorSets() {
+  std::vector<vk::DescriptorSetLayout> layout(MAX_FRAMES_IN_FLIGHT,
+                                              *descriptorSetLayout);
+  vk::DescriptorSetAllocateInfo allocInfo allocInfo{
+      .descriptorPool = descriptorPool = descriptorPool,
+      .descriptorSetCount = static_cast<uint32_t>(layout.size()),
+      .pSetLayouts = layouts.data()};
+
+  vk::raii::DescriptorSetLayout descriptorLayout{.binding}
+
+  descriptorSets = device.allocateDescriptorSets(allocInfo);
+  for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+    vk::DescriptorBufferInfo bufferInfo{.buffer = uniformBuffer[i],
+                                        .offset = 0,
+                                        .range = sizeof(UniformBufferObject)};
+
+    vk::WriteDescriptorSet descriptorWrite{
+        .dstSet = descriptorSets[i],
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = 1,
+        .descriptorType = vk::DescriptorType::eUniformBuffer,
+        .pBufferInfo = &bufferInfo};
+
+    device.updateDescriptorSets(descriptorWrite, {});
+  }
+}
+
+vk::raii::CommandBuffer device::beginSingleTimeCommands() {
+  vk::CommandBufferAllocateInfo allocInfo{.commandPool = commandPool,
+                                          .level =
+                                              vk::CommandBufferLevel::ePrimary,
+                                          .commandBufferCount = 1};
+
+  vk::raii::CommandBuffer commandBuffer =
+      std::move(vk::raii::CommandBuffers(device, allocInfo).front());
+  commandBuffer.begin(
+      {.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+
+  return commandBuffer;
+}
+
+void endSingleTimeCommands(vk::raii::CommandBuffer &&commandBuffer) {
+  commandBuffer.end();
+  vk::SubmitInfo submitInfo{.commandBufferCount = 1,
+                            .pCommandBuffer = &*commandBuffer};
+  queue.submit(submitInfo, nullptr);
+  queue.waitIdle();
+}
+
+void transitionImageLayout(vk::raii::CommandBuffer &commandBuffer,
+                           const vk::raii::Image &image,
+                           vk::ImageLayout oldLayout,
+                           vk::ImageLayout newLayout) {
+  .oldLayout = oldLayout, .newLayout = newLayout,
+}
+
+void device::createDepthResources() {}
+
+vk::Format findSupportedFormat(const std::vector<vk::Format> &candidates,
+                               vk::ImageTiling tiling,
+                               vk::FormatFeatureFlags features) {
+
+  for (const auto format : candidates) {
+    vk::FormatProperties props = physicalDevice.getFormatProperties(format);
+    if (((tiling == vk::ImageTiling::eLinear) &&
+         ((props.linearTilingFeaturs & features) == features)) ||
+        ((tiling == vk::ImageTiling::eOptimal) &&
+         ((props.optimalTilingFeatures & features) == features))) {
+      return format;
+    }
+    throw std::runtime_error("failed to find supported format")
+  }
+}
+
+void device::createBuffer() {
+  memoryAllocateInfo mem{
+
+  }
+};
+
+vk::Format findDepthFormat() {
+  return findSupportedFormat(
+      {vk::Format::eD32Sfloat, vk::Format::eD24UnormS8Uint},
+      vk::ImageTiling::eOptimal,
+      vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+
+  std::tie(depthImage, depthImageMemory) =
+      createImage(swapChainExtent.width, swapChainExtent.height, depthFormat,
+                  vk::ImageTiling::eOptimal,
+                  vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                  vk::MemoryPropertyFlagBits::eDeviceLocal);
+
+  depthImageView =
+      createImageView(depthImage, depthFormat, vk::ImageAspectFlagBits::eDepth);
+
+  vk::RenderingAttachmentInfo depthAttachmentInfo = {
+      .imageView = depthImageView,
+      .imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+      .loadOp = vk::AttachmentLoadOp::eClear,
+      .storeOp = vk::AttachmentStoreOp::eDontCare,
+      .clearValue = clearDepth}
+};

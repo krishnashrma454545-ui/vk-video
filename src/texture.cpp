@@ -9,8 +9,9 @@
 
 void texture::createTextureImage() {
   int texWidth, texHeight, texChennels;
-
-  stbi_uc *pixels = stbi_load("texture/texture.png") ,&texWidth,&texChannels,STBI_Rrgb_alpha);
+  texWidth = 800;
+  texHeight = 600;
+  stbi_uc *pixels = stbi_load("texture/texture.png") ,&texWidth,&texHeight,&texChannels,STBI_Rrgb_alpha);
   vk::DeviceSize imageSize = texWidth * texHeight * 4;
 
   if (!pixels) {
@@ -79,7 +80,7 @@ vk::raii::ImageView createImageView(vk::Image const &image, vk::Format format) {
 }
 
 void createTextureSampler() {
-  vk::PhysicalDevicePropertices properties = physicalDevice.getProperties();
+  vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
 
   vk::SamplerCreateInfo samplerInfo{
       .magFilter = vk::Filter::eLinear,
@@ -89,7 +90,8 @@ void createTextureSampler() {
       .addressModeV = vk::SamplerAddressMode::eRepeat,
       .addressModeW = vk::SamplerAddressMode::eRepeat,
       .anisotropyEnable = vk::True,
-      .maxAnisotropy = properties.limits.mazSamplerAnisotropy,
+
+      .maxAnisotropy = properties.limits.maxSamplerAnisotropy,
       .compareEnable = vk::False,
       .compareOp = vk::CompareOp::eAlways};
 }

@@ -10,9 +10,14 @@ import vulkan_hpp;
 #include <GLFW/glfw3.h>
 
 #include "glfw_guard.h"
+#include <algorithm>
+#include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 constexpr uint32_t WIDTH = 800;
@@ -131,7 +136,7 @@ private:
   uint32_t chooseSwapMinImageCount(
       vk::SurfaceCapabilitiesKHR const &surfaceCapabilities) {
     auto minImageCount = std::max(3u, surfaceCapabilities.maxImageCount);
-    if ((0 < surfaceCapabilities.maxImageCount) &
+    if ((0 < surfaceCapabilities.maxImageCount) &&
         (surfaceCapabilities.maxImageCount < minImageCount)) {
       minImageCount = surfaceCapabilities.maxImageCount;
     }
@@ -152,7 +157,7 @@ private:
                                vk::AccessFlags2 src_access_mask,
                                vk::AccessFlags2 dst_access_mask,
                                vk::PipelineStageFlags2 src_stage_mask,
-                               vk::PipelineStageFlags dst_stage_mask) {
+                               vk::PipelineStageFlags2 dst_stage_mask) {
     vk::ImageMemoryBarrier2 barrier = {
         .srcStageMask = src_stage_mask,
         .srcAccessMask = src_access_mask,
@@ -175,6 +180,9 @@ private:
     commandBuffer.pipelineBarrier2(dependency_info);
   }
 
+  [[nodiscard]] vk::raii::ShaderModule
+  CreateShaderModule(std::vector<char> &code);
+
   void DrawFrame();
   void recreateSwapChain();
   void createVertexBuffer();
@@ -184,6 +192,7 @@ private:
   void createIndexBuffer();
   void createUniformBuffers();
   void createDescriptorPool();
+  void createBuffer();
 
   void updateUniformBuffer(uint32_t currentImage);
   vk::raii::CommandBuffer beginSingleTimeCommands();
@@ -208,10 +217,6 @@ private:
   std::vector<vk::raii::ImageView> swapChainImageViews;
   vk::raii::Pipeline graphicPipeline{nullptr};
   vk::raii::CommandPool commandPool = {nullptr};
-  vk::raii::CommandBuffer commandBuffer{nullptr};
-  vk::raii::Semaphore presentCompleteSemaphore{nullptr};
-  vk::raii::Semaphore renderFinishedSemaphore{nullptr};
-  vk::raii::Fence drawFence{nullptr};
 
   vk::raii::Buffer vertexBuffer{nullptr};
   vk::raii::DeviceMemory vertexBufferMemory{nullptr};
@@ -233,8 +238,16 @@ private:
 
   bool frameBufferResized = false;
 
+  vk::raii::SwapchainKHR swapChain{nullptr};
+  uint32_t queueIndex = ~0u;
+  std::vector<vk::raii::CommandBuffer> commandBuffers;
+  std::vector<vk::raii::Semaphore> presentCompleteSemaphores;
+  std::vector<vk::raii::Semaphore> renderFinishedSemaphores;
+  std::vector<vk::raii::Fence> inFlightFences;
+  std::vector<vk::raii::DescriptorSet> descriptorSets;
+
   std::vector<const char *> requiredDeviceExtension = {
       vk::KHRSwapchainExtensionName};
 
-  constexpr int MAX_FRAMES_IN_FLIGHT = 2;
+  static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 };
