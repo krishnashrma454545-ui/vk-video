@@ -8,7 +8,8 @@ LogicalDevice::~LogicalDevice() {}
 
 void LogicalDevice::init() {}
 
-void LogicalDevice::createLogicalDevice() {
+void LogicalDevice::createLogicalDevice(physicalDevice &physicalDevice,
+                                        device &vkdevice) {
   std::vector<vk::QueueFamilyProperties> queueFamilyProperties =
       physicalDevice.getQueueFamilyProperties();
 
@@ -50,4 +51,6 @@ void LogicalDevice::createLogicalDevice() {
 
   device = vk::raii::Device(physicalDevice, deviceCreateInfo);
   graphicQueue = vk::raii::Queue(device, graphicsIndex, 0);
-}
+};
+
+void LogicalDevice::findLogicalDevice(device &vkdevice, GLFWwindow *window) {}

@@ -1,11 +1,11 @@
 #pragma once
 #define STB_IMAGE_IMPLEMENTATION
-#include <stb_image.h>
+#include "stb_image.h"
 
-class texture {
+class vktexture {
 public:
-  texture();
-  ~texture();
+  vktexture();
+  ~vktexture();
   void createTextureImage();
   void createTextureImageView();
 };

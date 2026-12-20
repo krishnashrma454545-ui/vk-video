@@ -7,7 +7,7 @@
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
 
-void texture::createTextureImage() {
+void vktexture::createTextureImage() {
   int texWidth, texHeight, texChennels;
   texWidth = 800;
   texHeight = 600;
@@ -53,7 +53,7 @@ createImage(uint32_t width, uint32_t height, vk::Format format,
   return {std::move(image), std::move(imageMemory)};
 }
 
-void texture::createTextureImageView() {
+void vktexture::createTextureImageView() {
   vk::ImageViewCreateInfo viewInfo{
       .image = image,
       .viewType = vk::ImageViewType::e2D,
