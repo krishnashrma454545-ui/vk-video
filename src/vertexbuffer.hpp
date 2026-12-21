@@ -37,12 +37,6 @@ const std::vector<Vertex> vertices = {{{0.0f, -0.0f}, {1.0f, 0.0f, 0.0f}},
                                       {{0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
                                       {{-0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}}};
 
-struct UniformBufferObject {
-  glm::mat4 model;
-  glm::mat4 view;
-  glm::mat4 proj;
-};
-
 class VertexBuffer {
 public:
   VertexBuffer();
@@ -77,4 +71,16 @@ private:
 
   VmaAllocator m_allocator = nullptr;
   uint32_t vertexBufferSize;
+};
+
+struct UnifromBufferObject {
+  glm::mat4 model;
+  glm::mat4 view;
+  glm::mat4 proj;
+};
+
+class UBObuffer {
+public:
+  void createDescriptorSetLayout(LogicalDevice &logicaldev,
+                                 uint32_t MAX_FRAMES_IN_FLIGHT);
 };

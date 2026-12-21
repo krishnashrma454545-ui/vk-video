@@ -26,6 +26,29 @@ public:
     return textureImageMemory;
   }
   void setAllocator(VmaAllocator allocator) { m_allocator = allocator; }
-  void createTextureImage();
-  void createTextureImageView();
+
+private:
+  static uint32_t bytesPerPixelForFormat(vk::Format format) {
+    switch (format) {
+    case vk::Format::eR8Unorm:
+      return 1;
+    case vk::Format::eR8G8Unorm:
+      return 2;
+    case vk::Format::eR8G8B8A8Srgb:
+      return 4;
+    case vk::Format::eR8G8B8A8Unorm:
+      return 4;
+    default:
+      return 4;
+    }
+  }
+
+  vk::raii::Image textureImage = nullptr;
+  vk::raii::DeviceMemory textureImageMemory = nullptr;
+  VmaAllocation textureImageMemoryAlloc = nullptr;
+  vk::raii::Buffer stagingBuffer = nullptr;
+  VmaAllocation stagingBufferMemory = nullptr;
+  VmaAllocation m_allocator = nullptr;
+  vk::Format m_format = vk::Format::eR8G8B8A8Srgb;
+  uint32_t m_bpp = 4;
 };

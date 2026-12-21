@@ -6,92 +6,141 @@
 #include <stdexcept>
 #include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
-void vktexture::createTextureImage() {
-  int texWidth, texHeight, texChennels;
-  texWidth = 800;
-  texHeight = 600;
-  stbi_uc *pixels = stbi_load("texture/texture.png") ,&texWidth,&texHeight,&texChannels,STBI_Rrgb_alpha);
-  vk::DeviceSize imageSize = texWidth * texHeight * 4;
+vktexture::~vktexture() {
+  std::cout << "Texture Get construted";
 
-  if (!pixels) {
-    throw std::runtime_error("failed to load texture image!");
+  if (m_allocator) {
+
+    if (stagingBuffer != nullptr && stagingBufferMemory != nullptr) {
+      vmaDestoryBuffer(m_allocator, *stagingBuffer, stagingBufferMemory);
+      stagingBuffer.release();
+    }
+    if (textureImage != nullptr && textureImageMemoryAlloc != nullptr) {
+      vmaDestroyImage(m_allocator, *textureImage, textureImageMemoryAlloc);
+      textureImage.release();
+    }
+  }
+}
+
+void vktexture::CreateTexturevk(UBObuffer &Ubobuffer, Logicaldevice &logicaldev,
+                                CommandPool &commandPool) {
+  m_allocator = logicalDev.GetAllocator();
+
+  int TexWidth, texHeight, texChannels;
+  stbi_set_flip_vertically_on_load(true);
+
+  stbi_uc *pixel = stbi_load("", &TexWidth, &texHeight, texHeight, &texChennels,
+                             STBI_rgb_alpha);
+
+  vk::DeviceSize ImageSize = texWidth * texHeight * 4;
+
+  if (!pixel) {
+    throw std::runtime_error("failed to load texture image");
   }
 
-  auto [stagingBuffer, stagingBufferMemory] =
-      createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc,
-                   vk::MemoryPropertyFlags::eHostVisible |
-                       vk::MemoryPropertyFlagBits::eHostCoherent);
+  UboBuffer.createBuffer(ImageSize, vk::BufferUsageFlagBits::eTransferSrc,
+                         VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer,
+                         stagingBufferMemory, logicalDev);
+
+  void *data;
+  vmaMapMemory(logicalDev.getAllocator(), stagingBufferMemeory, &data);
+  memcpy(data, pixel, ImageSize);
+  vmaUnmapMemory(logicalDev.GetAllocator(), stagtingBufferMemory);
+  stbi_image_free(pixel);
+
+  CreateImage(TexWidth, texHeight, vk::Format::eR8G8B8A8Srgb,
+              vk::ImageUsageFlagBits::eTransferDst |
+                  vk::ImageUsageFlagBits::eSampled,
+              VMA_MEMORY_USAGE_GPU_ONLY, vk::ImageTiling::eOptimal,
+              textureImage, textureImageMemoryAlloc, logicalDev);
+
+  commandPool.transitionImageLayout(textureImage, vk::ImageLayout::eUndefined,
+                                    vk::ImageLayout::eTransferDstOptimal,
+                                    logicalDev);
+  commandPool.copyBufferToImage(stagingBuffer, textureImage, TexWidth,
+                                texHeight, logicalDev);
+  commandPool.transitionImageLayout(
+      textureImage, vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eShaderReadOnlyOptimal, logicalDev);
 }
 
-std::pair<vk::raii::Image, vk::raii::DeviceMemory>
-createImage(uint32_t width, uint32_t height, vk::Format format,
-            vk::ImageTiling tiling, vk::ImageUsageFlags usage,
-            vk::MemoryPropertyFlags properties) {
-  vk::ImageCreateInfo imageInfo{.imageType = vk::ImageType::e2D,
-                                .format = format,
-                                .extent = {width, height, 1},
-                                .mipLevels = 1,
-                                .arrayLayers = 1,
-                                .samples = vk::SampleCountFlagBits::e1,
-                                .tiling = tiling,
-                                .usage = usage,
-                                .sharingMode = vk::SharingMode::eExclusive};
+void vktexture::CreateImage(uint32_t width, uint32_t height, vk::Format format,
+                            vk::ImageUsageFlags usage, VmaMemoryUsage memUsage,
+                            vk::ImageTiling tiling, vk::raii::Image &image,
+                            VmaAllocation &imageMemory,
+                            LogicalDevice &logicaldev) {
 
-  vk::raii::Image image = vk::raii::Image(device, imageInfo);
+  vk::ImageCreateInfo imageInfo{};
+  imageInfo.imageType = vk::ImageType::e2D;
+  imageInfo.extent = vk::Extent3D{width, height, 1};
+  imageInfo.mipLevels = 1;
+  imageInfo.samples = vk::SampleCountFlagBits::e1;
+  imageInfo.format = format;
+  imageInfo.tiling = tiling;
+  imageInfo.initialLayout = vk::ImageLayout::eUndefined;
+  imageInfo.usage = usage;
+  imageInfo.sharingMode = vk::SharingMode::eExclusive;
 
-  vk::MemoryRequirements memRequirements = image.getMemoryRequirements();
-  vk::MemoryAllocateInfo allocInfo{
-      .allocationSize = memRequirements.size,
-      .memoryTypeIndex =
-          findMemoryType(memRequirements.memoryTypeBits, properties)};
+  VkImageCreateInfo rawImageInfo = static_cast<VkImageCreateInfo>(imageInfo);
+  VmaAllocationCreateInfo allocInfo{};
+  allocInfo.usage = memUsage;
 
-  vk::raii::DeviceMemory imageMemory =
-      vk::raii::DeviceMemory(device, allocInfo);
-  image.bindMemory(imageMemory, 0);
+  VkImage rawImage;
+  if (vmaCreateImage(logicaldev.GetAllocator(), &rawImageInfo, &allowInfo,
+                     &rawImage, &imageMemory, nullptr) != VK_SUCCESS) {
+    throw std::runtime_error("failed to create image via VMA!");
+  }
 
-  return {std::move(image), std::move(imageMemory)};
+  image = vk::raii::Image(logicaldev.getdevice(), rawImage);
 }
 
-void vktexture::createTextureImageView() {
-  vk::ImageViewCreateInfo viewInfo{
-      .image = image,
-      .viewType = vk::ImageViewType::e2D,
-      .format = format,
-      .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor,
-                           .baseMipLevel = 0,
-                           .levelCount = 1,
-                           .baseArrayLayer = 0,
-                           .layerCount = 1}};
+void vktexture::CreateTextureForVideo(UBObuffer &buffer,
+                                      LogicalDevice &logicaldev,
+                                      CommandPool &commandPool, uin32_t width,
+                                      uint32_t height, vk::Format format)
+
+{
+  m_allocator = logicaldev.GetAllocator();
+  m_format = format;
+  m_bpp = bytesPerPixelForFormat(format);
+
+  vk::DeviceSize ImageSize = width * height * m_bpp;
+
+  Ubobuffer.createBuffer(ImageSize, vk::BufferUsageFlagBits::eTransferSrc,
+                         VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer,
+                         stagingBufferMemory, logicalDev);
+
+  CreateImage(width, height, format,
+              vk::ImageUsageFlagBits::eTransferDst |
+                  vk::ImageUsageFlagBits::eSampled,
+              VMA_MEMORY_USAGE_GPU_ONLY, vk::ImageTiling::eOptimal,
+              textureImage, textureImageMemoryAlloc, logicalDev);
+
+  commandPool.transitionImageLayout(textureImage, vk::ImageLayout::eUndefined,
+                                    vk::ImageLayout::eShaderReadOnlyOptimal,
+                                    logicalDev);
 }
 
-vk::raii::ImageView createImageView(vk::Image const &image, vk::Format format) {
-  vk::ImageViewCreateInfo viewInfo{
-      .image = image,
-      .viewType = vk::ImageViewType::e2D,
-      .format = format,
-      .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor,
-                           .baseMipLevel = 0,
-                           .levelCount = 1,
-                           .baseArrayLayer = 0,
-                           .layerCount = 1}};
+void vktexture::updateTexture(const uint8_t *pixels, uint32_t width,
+                              uint32_t height, LogicalDevice &logicalDev,
+                              CommandPool &commandPool) {
+  vk::DeviceSize ImageSize = width * hight * m_bpp;
 
-  return vk::raii::ImageView(device, viewInfo);
-}
+  void *data;
+  vmaMapMemory(logicalDev.GetAllocator(), stagingBuffermemory, &data);
+  memcpy(data, pixels, ImageSize);
+  vmaUnmapMemory(logicalDev.GetAllocator(), stagingBufferMemory);
 
-void createTextureSampler() {
-  vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
+  commandPool.transitionImageLayout(textureImageLayout::eShaderReadOnlyOptimal,
+                                    vk::ImageLayout::eTransferDstOptional,
+                                    logicalDev);
 
-  vk::SamplerCreateInfo samplerInfo{
-      .magFilter = vk::Filter::eLinear,
-      .minFilter = vk::Filter::eLinear,
-      .mipmapMode = vk::SamplerMipmapMode::eLinear,
-      .addressModeU = vk::SamplerAddressMode::eRepeat,
-      .addressModeV = vk::SamplerAddressMode::eRepeat,
-      .addressModeW = vk::SamplerAddressMode::eRepeat,
-      .anisotropyEnable = vk::True,
-
-      .maxAnisotropy = properties.limits.maxSamplerAnisotropy,
-      .compareEnable = vk::False,
-      .compareOp = vk::CompareOp::eAlways};
+  commandPool.copyBufferToImage(stagingBuffer, textureImage, width, height,
+                                logicalDev);
+  commandPool.transitionImageLayout(
+      textureImage, vk::ImageLayout::eTransferDstOptimal,
+      vk::ImageLayout::eShaderReadOnlyOptimal, logicalDev);
 }
