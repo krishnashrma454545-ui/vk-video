@@ -1,4 +1,5 @@
 #pragma once
+#include "logicalDevice.hpp"
 #include "vulkan/vulkan.hpp"
 #include <array>
 #include <cstddef>
@@ -83,4 +84,58 @@ class UBObuffer {
 public:
   void createDescriptorSetLayout(LogicalDevice &logicaldev,
                                  uint32_t MAX_FRAMES_IN_FLIGHT);
+  void createUniformBuffers(CommandPool &m_commandPool,
+                            PhysicalDevice &physicalDev,
+                            LogicalDevice &logicalDev);
+
+  void updateUniformBuffer(uint32_t currentImage, float windowWidth,
+                           float windowHeight, float videoWidth,
+                           float videoHeight);
+
+  ~UBObuffer();
+
+  const vk::raii::DescriptorSetLayout &getDescriptorSet() const {
+    return descriptorSetLayout;
+  }
+
+  const UnifromBufferObject &getUBO() const { return ubo; }
+  void createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage,
+                    VmaMemoryUsage memoryUsage, vk::raii::Buffer &buffer,
+                    VmaAllocation &allocation, LogicalDevice &logicalDev);
+
+  uint32_t findMemoryType(uint32_t typeFilter,
+                          vk::MemorypropertyFlags properties,
+                          PhysicalDevice physicalDevice);
+
+  void createDescriptorPool(LogicalDevice &logicalDev,
+                            const CommandPool &commandPool,
+                            uint32_t MAX_FRAMES_IN_FLIGHT);
+  void createDescriptorSets(LogicalDevice &logicalDev, const CommandPool,
+                            uint32_t MAX_FRAMES_IN_FLIGHT,
+                            const Swapchain &swapchain);
+
+  void resetDescriptorPool(LogicalDevice &logicalDev);
+
+private:
+  vk::raii::DescriptorSetLayout descriptorSetLayout = nullptr;
+  vk::raii::PipelineLayout pipelineLayout = nullptr;
+
+  vk::raii::Buffer indexBuffer = nullptr;
+  VmaAllocation indexBufferAllocation = nullptr;
+
+  vk::raii::DescriptorPool descriptorPool = nullptr;
+  std::vector<vk::raii::DescriptorSet> descriptorSets;
+
+  UniformBufferObject ubo{};
+
+  std::vector<vk::raii::Buffer> uniformBuffer;
+  std::vector<VmaAllocation> uniformBuffersAllocation;
+  std::vector<void *> uniformBuffersMapped;
+
+  VmaAllocator m_allocator = nullptr;
+
+public:
+  const std::vector<vk::raii::DescriptorSet> &getDescriptorSets() const {
+    return descriptorSets;
+  };
 };
