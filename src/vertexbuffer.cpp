@@ -327,5 +327,39 @@ void UBObuffer::createDescriptorSets(LogicalDevice] &logicalDev,const CommandPoo
     yImageInfo.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     yImageInfo.imageView = *swapchain.getTextureImageView();
     yImageInfo.sampler = *swapchain.getTextureSampler();
+
+    vk::array<vk::WriteDescriptorSet, 3> descriptorWrites{};
+    descriptorWrites[0].dstSet = descriptorSets[i];
+    descritporWrites[0].dstBinding = 0;
+    descriptorWrites[0].dstArrayElement = 0;
+    descriptorWrites[0].descriptorType = vk::DescriptorType::eUniformBuffer;
+    descriptorWrites[0].descriptorCount = 1;
+    descriptorWrites[0].pBufferInfo = &bufferInfo;
+
+    descriptorWrites[1].dstSet = descriptorSets[i];
+    descriptorWrites[1].dstBinding = 1;
+    descriptorWrites[1].dstArrayElement = 0;
+    descriptorWrites[1].descriptorType =
+        vk::DescriptorType::eCombinedIMageSampler;
+    descriptorWrites[1].descriptorCount = 1;
+    descriptorWrites[1].pImageInfo = &yImageInfo;
+
+    descriptorWrites[2].dstSet = descriptorSets[i];
+    descriptorWrites[2].dstBinding = 2;
+    descriptorWrites[2].dstArrayElment = 0;
+    descriptorWrites[2].descriptorType =
+        vk::DescriptorType::eCombinedImageSampler;
+    descriptorWrites[2].descriptorCount = 1;
+    descriptorWrites[2].pImageInfo = &uvImageInfo;
+
+    logicalDev.getLogicalDevice().updateDescriptorSets(descriptorWrites, {});
   }
+}
+
+void UBObuffer::resetDescriptorPool(LogicalDevice &logicalDev) {
+  logicalDev.getLogicalDevice().waitIdle();
+
+  descriptorSets.clear();
+
+  descriptorPool.reset();
 }
