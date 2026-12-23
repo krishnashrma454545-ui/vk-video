@@ -12,7 +12,7 @@ void GraphicPipeline::init(LogicalDevice &logicalDevice, SwapChain &swapChain,
   auto &device = logicalDevice.getdevice();
   const vk::Format colorFormat = swapChain.getSurfaceFormat().format;
 
-  const std::vector<char> shaderCode = readFile("shader/basic.spv");
+  const std::vector<char> shaderCode = readFile(shaderPath("basic.spv"));
   vk::ShaderModuleCreateInfo moduleInfo{};
   moduleInfo.codeSize = shaderCode.size();
   moduleInfo.pCode = reinterpret_cast<const uint32_t *>(shaderCode.data());

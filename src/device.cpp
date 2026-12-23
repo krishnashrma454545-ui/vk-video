@@ -243,7 +243,7 @@ void device::createImageViews() {
 
 void device::createGraphicsPipeline() {
   vk::raii::ShaderModule shaderModule =
-      createShaderModule(readFile("shader/basic.spv"));
+      createShaderModule(readFile(shaderPath("basic.spv")));
 
   vk::PipelineShaderStageCreateInfo vertShaderStageInfo{
       .stage = vk::ShaderStageFlagBits::eVertex,

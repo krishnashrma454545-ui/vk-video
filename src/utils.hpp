@@ -3,6 +3,14 @@
 #include <stdexcept>
 #include <vector>
 
+#ifndef VK_VIDEO_SHADER_DIR
+#define VK_VIDEO_SHADER_DIR "shader"
+#endif
+
+inline std::string shaderPath(const std::string &name) {
+  return std::string(VK_VIDEO_SHADER_DIR) + "/" + name;
+}
+
 static std::vector<char> readFile(const std::string &filename) {
   std::ifstream file(filename, std::ios::ate | std::ios::binary);
 
