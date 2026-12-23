@@ -1,365 +1,286 @@
 #include "vertexbuffer.hpp"
-#include "logicalDevice.hpp"
-#include "physicaldevice.hpp"
-#include "utils.hpp"
-#include "vulkan/vulkan.hpp"
-#include <cstring>
-#include <endian.h>
-#include <libavcodec/avcodec.h>
-#include <stdexcept>
-#include <vulkan/vulkan_core.h>
-#include <vulkan/vulkan_raii.hpp>
 
-VertexBuffer::VertexBuffer()
-    : vertexBuffer(nullptr), vertexBufferAllocation(nullptr),
-      vertexBufferSize(0) {}
+#include "commandPool.hpp"
+
+#include <cstring>
+#include <stdexcept>
+
+namespace {
+template <typename Handle>
+void destroyVmaBuffer(VmaAllocator allocator, Handle &buffer,
+                      VmaAllocation allocation) {
+  if (*buffer != nullptr) {
+    const auto raw = *buffer;
+    buffer.release();
+    vmaDestroyBuffer(allocator, raw, allocation);
+  }
+}
+} // namespace
 
 VertexBuffer::~VertexBuffer() {
-  if (m_allocator) {
-    if (vertexBuffer != nullptr) {
-      vmaDestroyBuffer(m_allocator, *vertexBuffer, vertexBufferAllocation);
-      vertexBuffer.release();
-    }
-    if (indexBuffer != nullptr) {
-      vmaDestroyBuffer(m_allocator, *indexBuffer, indexBufferAllocation);
-      indexBuffer.release();
-    }
+  if (m_allocator != nullptr) {
+    destroyVmaBuffer(m_allocator, vertexBuffer, vertexBufferAllocation);
+    destroyVmaBuffer(m_allocator, indexBuffer, indexBufferAllocation);
   }
 }
 
-uint32_t VertexBuffer::findMemoryType(uint32_t typeFilter,
-                                      vk::MemoryPropertyFlags properties,
-                                      vk::PhysicalDevice &physicalDev) {
-  vk::PhysicalDeviceMemoryProperties memProperties =
-      physicalDev.getMemoryProerties();
-  for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-    if ((typeFilter & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags &
-                                    properties) == properties) {
-      return i;
-    }
-  }
-
-  throw std::runtime_error("failed to find suitable memory type!");
-};
-
-void VertexBuffer::createVertexBuffer(const vk::raii::CommandPool &commandPool,
-                                      vk::raii::PhysicalDevice &physicaldev,
-                                      LogicalDevice &logicalDevice,
-                                      const std::vector<Vertex> &vertices) {
-  m_allocator = logicalDevice.GetAllocator();
-  vk::DeviceSize bufferSize = sizeof(vertices[0] * vertices.size());
-
-  vk::raii::Buffer stagingBuffer(nullptr);
-  VmaAllocation stagingAllocation;
-  createBuffer(bufferSize, vk::BufferUsageFlagsBits::eTransferSrc,
-               VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, stagingAllocation,
-               logicalDevice);
-  void *data;
-  vmaMapMemory(logicalDev.GetAllocator(), stagingAllocation, &data);
-  vmaUnmapMemory(logicalDevice, stagingAllocation);
-
-  createaBuffer(bufferSize,
-                vk::BufferUsageFlagBits::eTransferDst |
-                    vk::BufferUsageFlagBits::eVertexBuffer,
-                VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer, vertexBufferAllocation,
-                logicalDevice);
-  copyBuffer(commandPool, logicalDevice, stagingBuffer, vertexBuffer,
-             bufferSize);
-
-  // clean up
-  //  u may need to to wait for transfer to finished but in here u don't need
-  //  atleast for now
-  vmaDestroyBuffer(logicalDevice.GetAllocator(), *stagingBuffer,
-                   stagingAllocation);
-
-  stagingBuffer.release();
-}
-
-void VertexBuffer::createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage,
+void VertexBuffer::createBuffer(VmaAllocator allocator,
+                                vk::raii::Device &device, vk::DeviceSize size,
+                                vk::BufferUsageFlags usage,
                                 VmaMemoryUsage memoryUsage,
                                 vk::raii::Buffer &buffer,
-                                VmaAllocation &allocation,
-                                LogicalDevice &LogDevice) {
-  VkBufferCreateInfo bufferInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                                VmaAllocation &allocation) {
+  VkBufferCreateInfo bufferInfo{};
+  bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   bufferInfo.size = size;
-  bufferInfo.usage = (VkBufferUsageFlags)usage;
+  bufferInfo.usage = static_cast<VkBufferUsageFlags>(usage);
   bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-  VmaAllocationCreateInfo allocInfo = {};
+  VmaAllocationCreateInfo allocInfo{};
   allocInfo.usage = memoryUsage;
 
-  VkBuffer vkBuffer;
-  if (vmaCreateBuffer(LogDevice.GetAllocator(), &bufferInfo, &allocInfo,
-                      &vkBuffer, &allocInfo, nullptr) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create buffer via VMA!");
+  VkBuffer rawBuffer = VK_NULL_HANDLE;
+  if (vmaCreateBuffer(allocator, &bufferInfo, &allocInfo, &rawBuffer,
+                      &allocation, nullptr) != VK_SUCCESS) {
+    throw std::runtime_error("VertexBuffer: failed to create buffer via VMA");
   }
 
-  buffer = vk::raii::Buffer(LogDevice.getLogicalDevice(), vkBuffer);
+  buffer = vk::raii::Buffer(device, rawBuffer);
 }
 
-void VertexBuffer::copyBuffer(const vk::raii::CommandPool &commandPool,
-                              LogicalDevice &device,
-                              vk::raii::Buffer &srcBuffer,
-                              vk::raii::Buffer &dstBuffer,
-                              vk::DeviceSize size) {
-  vk::CommandBufferAllocateInfo allocInfo{};
-  allocInfo.commandPool = commandPool;
-  allocInfo.level = vk::CommandBufferLevel::ePrimary;
-  allocInfo.commandBufferCount = 1;
-
-  vk::raii::CommandBuffer commandBuffer commandCopyBuffer = std::move(
-      device.getLogicalDevice().allocateCommandBuffers(allocInfo).front());
-
-  vk::CommandBufferBeginInfo beginInfo{};
-  beginInfo.flags = vk::CommandBufferUsageFLagBits::eOneTimeSubmit;
-
-  commandCopyBuffer.begin(beginInfo);
-  commandCopyBuffer.copyBuffer(*srcBuffer, *dstBuffer,
-                               vk::BufferCopy(0, 0, size));
-
-  commandCopyBuffer.end();
-
-  const auto &graphicQueue = device.GetQueue();
-  vk::SubmitInfo submitInfo{};
-  submitInfo.commandBufferCount = 1;
-  submitInfo.pCommandBuffers = &*commandCopyBuffer;
-
-  graphicsQueue.sumit(submitInfo, nullptr);
-  graphicsQueue.waitIdle();
-};
-
-void VertexBuffer::createIndexBuffer(const vk::raii::CommandPool &commandPool,
-                                     PhysicalDevice &physicalDev,
-                                     LogicalDevice &logicaldev,
-                                     const std::vector<uint8_t> &indices) {
-
+void VertexBuffer::init(LogicalDevice &logicalDevice, CommandPool &commandPool,
+                        const std::vector<Vertex> &vertices,
+                        const std::vector<uint16_t> &indices) {
+  m_allocator = logicalDevice.GetAllocator();
+  auto &device = logicalDevice.getdevice();
   m_indices = indices;
-  vk::DeviceSize bufferSize = sizeof(indices[0]) * indices.size();
 
-  vk::raii::Buffer stagingBuffer(nullptr);
-  VmaAllocation stagingAllocation;
-  createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc,
-               VMA_MEMORY_USAGE_CPU_ONLY, stagingBuffer, stagingAllocation,
-               logicalDev);
+  const vk::DeviceSize vertexSize = sizeof(Vertex) * vertices.size();
+  const vk::DeviceSize indexSize = sizeof(uint16_t) * indices.size();
 
-  createBuffer(bufferSize, logicalDev, stagingBuffer, indexBuffer, bufferSize);
+  vk::raii::Buffer vertexStaging{nullptr};
+  VmaAllocation vertexStagingAllocation = nullptr;
+  createBuffer(m_allocator, device, vertexSize,
+               vk::BufferUsageFlagBits::eTransferSrc,
+               VMA_MEMORY_USAGE_CPU_ONLY, vertexStaging,
+               vertexStagingAllocation);
 
-  vmaDestroyBuffer(logicaldev.GetAllocator(), *stagingBuffer,
-                   stagingAllocation);
-  stagingBuffer.release();
-}
+  void *vertexData = nullptr;
+  vmaMapMemory(m_allocator, vertexStagingAllocation, &vertexData);
+  std::memcpy(vertexData, vertices.data(), static_cast<size_t>(vertexSize));
+  vmaUnmapMemory(m_allocator, vertexStagingAllocation);
 
-//-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
-//-- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --
+  createBuffer(m_allocator, device, vertexSize,
+               vk::BufferUsageFlagBits::eTransferDst |
+                   vk::BufferUsageFlagBits::eVertexBuffer,
+               VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer,
+               vertexBufferAllocation);
 
-void UBObuffer::createDescriptorPool(LogicalDevice &logicaldev,
-                                     uint32_t MAX_FRAME_IN_FLIGHT) {
-  const auto &device = logicaldev.getdevice();
+  commandPool.copyBuffer(vertexStaging, vertexBuffer, vertexSize,
+                         logicalDevice);
 
-  std::array<vk::DescriptorSetLayoutBinding, 3> bindings = {
-      vk::DescriptorSetLayoutBinding(0, vk::DescriptorType::eUniformBuffer, 1,
-                                     vk::ShaderStageFlagBits::eVertex, nullptr),
-      vk::DescriptorSetLayoutBinding(
-          1, vk::DescriptorType::eCombinedImageSampler, 1,
-          vk::ShaderStageFlagBits::eFragment, nullptr),
+  destroyVmaBuffer(m_allocator, vertexStaging, vertexStagingAllocation);
 
-      vk::DescriptorSetLayoutBinding(
-          2, vk::DescriptorType::eCombinedImageSampler, 1,
-          vk::ShaderStageFlagBits::eFragment, nullptr);
+  vk::raii::Buffer indexStaging{nullptr};
+  VmaAllocation indexStagingAllocation = nullptr;
+  createBuffer(m_allocator, device, indexSize,
+               vk::BufferUsageFlagBits::eTransferSrc,
+               VMA_MEMORY_USAGE_CPU_ONLY, indexStaging,
+               indexStagingAllocation);
 
-  vk::DescriptorSetLayoutCreateInfo layoutInfo({}, bindings);]
-  descriptorSetLayout = vk::raii::DescriptorSetLayout(device,layoutInfo);
+  void *indexData = nullptr;
+  vmaMapMemory(m_allocator, indexStagingAllocation, &indexData);
+  std::memcpy(indexData, indices.data(), static_cast<size_t>(indexSize));
+  vmaUnmapMemory(m_allocator, indexStagingAllocation);
 
-  std::array<vk::DescriptorPoolSize, 2> poolSizes = {
-      vk::DescriptorPoolSize(vk::DescriptorType::eUniformBuffer,
-                             MAX_FRAME_IN_FLIGHT),
-      vk::DescriptorPoolSize(vk::DescriptorType::eCombinedImageSampler,
-                             MAX_FRAME_IN_FLIGHT * 2)};
+  createBuffer(m_allocator, device, indexSize,
+               vk::BufferUsageFlagBits::eTransferDst |
+                   vk::BufferUsageFlagBits::eIndexBuffer,
+               VMA_MEMORY_USAGE_GPU_ONLY, indexBuffer,
+               indexBufferAllocation);
 
-  vk::DescriptorPoolCreateInfo poolInfo(
-      vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, MAX_FRAME_IN_FLIGHT,
-      poolSizes);
+  commandPool.copyBuffer(indexStaging, indexBuffer, indexSize, logicalDevice);
+  destroyVmaBuffer(m_allocator, indexStaging, indexStagingAllocation);
 }
 
 UBObuffer::~UBObuffer() {
-  if (m_allocator) {
-    for (size_t i = 0; i < uniformBuffer.size(); i++) {
-      if (uniformBuffersMapped[i]) {
-        vmaUnmapMemory(m_allocator, uniformBuffersAllocation[i]);
-      }
-      vmaDestroyBuffer(m_allocator, *uniformBuffer[i],
-                       uniformBuffersAllocation[i]);
-      unifromBuffers[i].release();
-    }
-    if (indexBuffer != nullptr) {
-      vmaDestroyBuffer(m_allocator, *indexBuffer, indexBufferAllocation);
-      indexBuffer.release();
+  if (m_allocator != nullptr) {
+    for (size_t i = 0; i < uniformBuffers.size(); ++i) {
+      destroyVmaBuffer(m_allocator, uniformBuffers[i],
+                       uniformBufferAllocations[i]);
     }
   }
 }
 
-void UBObuffer::createUniformBuffers(CommandPool &m_commandPool,
-                                     PhysicalDevice &physicalDev,
-                                     LogicalDevice &logicalDev) {
-  m_allocator = logicalDev.getAllocator();
-  const auto &MAX_FRAMES_IN_FLIGHT = m_commandPool.GetMaxFramesInFlight();
+void UBObuffer::createDescriptorSetLayout(LogicalDevice &logicalDevice) {
+  auto &device = logicalDevice.getdevice();
+
+  std::array<vk::DescriptorSetLayoutBinding, 3> bindings{};
+  bindings[0].binding = 0;
+  bindings[0].descriptorType = vk::DescriptorType::eUniformBuffer;
+  bindings[0].descriptorCount = 1;
+  bindings[0].stageFlags = vk::ShaderStageFlagBits::eVertex;
+
+  bindings[1].binding = 1;
+  bindings[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+  bindings[1].descriptorCount = 1;
+  bindings[1].stageFlags = vk::ShaderStageFlagBits::eFragment;
+
+  bindings[2].binding = 2;
+  bindings[2].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+  bindings[2].descriptorCount = 1;
+  bindings[2].stageFlags = vk::ShaderStageFlagBits::eFragment;
+
+  vk::DescriptorSetLayoutCreateInfo layoutInfo{};
+  layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+  layoutInfo.pBindings = bindings.data();
+
+  descriptorSetLayout = vk::raii::DescriptorSetLayout(device, layoutInfo);
+}
+
+void UBObuffer::createUniformBuffers(LogicalDevice &logicalDevice,
+                                     uint32_t frameCount) {
+  m_allocator = logicalDevice.GetAllocator();
+  auto &device = logicalDevice.getdevice();
 
   uniformBuffers.clear();
-  uniformBuffersAllocation.clear();
-  uniformBuffersMapped.emplace_back(mappedData);
+  uniformBufferAllocations.clear();
+  uniformBuffers.reserve(frameCount);
+  uniformBufferAllocations.reserve(frameCount);
 
-  for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    vk::DeviceSize bufferSize = sizeof(UniforBufferObject);
-    vk::raii::Buffer buffer(nullptr);
-    VmaAllocation allocation;
+  for (uint32_t i = 0; i < frameCount; ++i) {
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = sizeof(UniformBufferObject);
+    bufferInfo.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    createBuffer(bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
-                 VMA_MEMORY_USAGE_CPU_TO_GPU, buffer, allocation, logicalDev);
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
 
-    uniformBuffer.emplace_back(std::move(buffer));
-    uniformBufferAllocation.emplace_back(allocation, &mappedData);
-    uniformBuffersMapped.emplace_back(mappedData);
+    VkBuffer rawBuffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = nullptr;
+    if (vmaCreateBuffer(m_allocator, &bufferInfo, &allocInfo, &rawBuffer,
+                        &allocation, nullptr) != VK_SUCCESS) {
+      throw std::runtime_error(
+          "UBObuffer: failed to create uniform buffer via VMA");
+    }
+
+    uniformBuffers.emplace_back(device, rawBuffer);
+    uniformBufferAllocations.push_back(allocation);
+  }
+}
+
+void UBObuffer::createDescriptorPool(LogicalDevice &logicalDevice,
+                                     uint32_t frameCount) {
+  auto &device = logicalDevice.getdevice();
+
+  std::array<vk::DescriptorPoolSize, 2> poolSizes{};
+  poolSizes[0].type = vk::DescriptorType::eUniformBuffer;
+  poolSizes[0].descriptorCount = frameCount;
+  poolSizes[1].type = vk::DescriptorType::eCombinedImageSampler;
+  poolSizes[1].descriptorCount = frameCount * 2;
+
+  vk::DescriptorPoolCreateInfo poolInfo{};
+  poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
+  poolInfo.maxSets = frameCount;
+  poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+  poolInfo.pPoolSizes = poolSizes.data();
+
+  descriptorPool = vk::raii::DescriptorPool(device, poolInfo);
+}
+
+void UBObuffer::resetDescriptorPool(LogicalDevice &logicalDevice,
+                                    uint32_t frameCount) {
+  logicalDevice.waitIdle();
+  descriptorSets.clear();
+  descriptorPool.clear();
+  createDescriptorPool(logicalDevice, frameCount);
+}
+
+void UBObuffer::createDescriptorSets(LogicalDevice &logicalDevice,
+                                     vk::ImageView yView,
+                                     vk::Sampler ySampler,
+                                     vk::ImageView uvView,
+                                     vk::Sampler uvSampler,
+                                     uint32_t frameCount) {
+  auto &device = logicalDevice.getdevice();
+
+  std::vector<vk::DescriptorSetLayout> layouts(frameCount,
+                                               *descriptorSetLayout);
+  vk::DescriptorSetAllocateInfo allocInfo{};
+  allocInfo.descriptorPool = *descriptorPool;
+  allocInfo.descriptorSetCount = frameCount;
+  allocInfo.pSetLayouts = layouts.data();
+
+  descriptorSets = device.allocateDescriptorSets(allocInfo);
+
+  for (uint32_t i = 0; i < frameCount; ++i) {
+    vk::DescriptorBufferInfo bufferInfo{};
+    bufferInfo.buffer = *uniformBuffers[i];
+    bufferInfo.offset = 0;
+    bufferInfo.range = sizeof(UniformBufferObject);
+
+    vk::DescriptorImageInfo yImageInfo{};
+    yImageInfo.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    yImageInfo.imageView = yView;
+    yImageInfo.sampler = ySampler;
+
+    vk::DescriptorImageInfo uvImageInfo{};
+    uvImageInfo.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    uvImageInfo.imageView = uvView;
+    uvImageInfo.sampler = uvSampler;
+
+    std::array<vk::WriteDescriptorSet, 3> writes{};
+    writes[0].dstSet = *descriptorSets[i];
+    writes[0].dstBinding = 0;
+    writes[0].dstArrayElement = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = vk::DescriptorType::eUniformBuffer;
+    writes[0].pBufferInfo = &bufferInfo;
+
+    writes[1].dstSet = *descriptorSets[i];
+    writes[1].dstBinding = 1;
+    writes[1].dstArrayElement = 0;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+    writes[1].pImageInfo = &yImageInfo;
+
+    writes[2].dstSet = *descriptorSets[i];
+    writes[2].dstBinding = 2;
+    writes[2].dstArrayElement = 0;
+    writes[2].descriptorCount = 1;
+    writes[2].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+    writes[2].pImageInfo = &uvImageInfo;
+
+    device.updateDescriptorSets(writes, {});
   }
 }
 
 void UBObuffer::updateUniformBuffer(uint32_t currentImage, float windowWidth,
                                     float windowHeight, float videoWidth,
                                     float videoHeight) {
-  float windowAspect = windowWidth / windowHeight;
-  float videoAspect = videoWidth / videoHeight;
-
-  float scaleX = 1.0f;
-  float scaleY = 1.0f;
-
-  if (windowAspect > videoAspect) {
-    scaleX = videoAspect / windowAspect;
-  } else {
-    scaleY = windowAspect / videoAspect;
+  if (windowWidth <= 0.0f || windowHeight <= 0.0f || videoWidth <= 0.0f ||
+      videoHeight <= 0.0f) {
+    return;
   }
 
-  ubo.model = glm::scale(glm::mat4(1.0f), glm::vec3(scaleX, scaleY, 1.0f));
+  const float windowAspect = windowWidth / windowHeight;
+  const float videoAspect = videoWidth / videoHeight;
+
+  UniformBufferObject ubo{};
+  ubo.model = glm::mat4(1.0f);
+  if (windowAspect > videoAspect) {
+    ubo.model[0][0] = videoAspect / windowAspect;
+  } else {
+    ubo.model[1][1] = windowAspect / videoAspect;
+  }
   ubo.view = glm::mat4(1.0f);
   ubo.proj = glm::mat4(1.0f);
+  ubo.proj[1][1] *= -1.0f;
 
-  ubo.proj[1][1] *= -1;
-
-  memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
-}
-
-void UBObuffer::createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage,
-                             VmaMemoryUsage memoryUsage,
-                             vk::raii::Buffer &buffer,
-                             VmaAllocation &allocation,
-                             LogicalDevice &Logicaldev) {
-  VkBufferCreateInfo bufferInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bufferInfo.size = size;
-  bufferInfo.usage = (VkBufferUsageFlags)usage;
-  bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-  VmaAllocationCreateInfo allocInfo = {};
-  allocInfol.usage = memoryUsage;
-
-  VkBuffer vkBuffer;
-  if (vmaCreateBuffer(Logicaldev.GetAllocator(), &bufferInfo, &allocInfo,
-                      &vkBuffer, &allocation, nullptr) != VK_SUCCESS) {
-    throw std::runtime_error("Failed to create buffer via VMA!");
-  }
-
-  buffer = vk::raii::Buffer(Logicaldev.getLogicalDevice(), vkBuffer);
-};
-
-uint32_t UBObuffer::findMemoryType(uint32_t typeFilter,
-                                   vk::MemoryPropertyFlags properties,
-                                   PhysicalDevice physicalDevice) {
-
-  vk::PhysicalDeviceMemoryProperties memProperties =
-      physicalDevice.device().getMemoryProperties();
-
-  for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-    if ((typeFilter & (1 << i)) && (memProperties.memoryType[i].propertyFlags &
-                                    properties) == properties) {
-      return i;
-    }
-  }
-  throw std::runtime_error("failed to find suitable memory type!");
-}
-
-void UBObuffer::createDescriptorPool(LogicalDevice &logicalDev,
-                                     const CommandPool &commandPool,
-                                     uint32_t MAX_FRAMES_IN_FLIGHT) {
-
-  std::array<vk::DescriptorPoolSize, 2> poolSize = {
-      vk::DescirptorPoolSize(vk::DescriptorType::eUniformBuffer,
-                             MAX_FRAMES_IN_FLIGHT),
-      vk::DescriptorPoolSize(vk::DescriptorType::eCombinedImageSampler,
-                             MAX_FRAMES_IN_FLIGHT * 2)};
-
-  vk::DescirptorPoolCreateInfo poolInfo{};
-  poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;
-  poolInfo.maxSets = MAX_FRAMES_IN_FLIGHT;
-  poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-  poolInfo.pPoolSizes = poolSizes.data();
-
-  descriptorPool =
-      vk::raii::DescriptorPool(logicalDev.getLogicalDevice(), poolInfo);
-}
-
-void UBObuffer::createDescriptorSets(LogicalDevice] &logicalDev,const CommandPool & commandPool,
-  uint32_t MAX_FRAMES_IN_FLIGHT,
-  const SwapChain & swapchain
-) {
-
-  std::vector<vk::DescriptorSetLayout> layouts(
-      commandPool.GetMaxFramesInFlight(), *descriptorSetLayout);
-  vk::DescriptorSetAllocateInfo allocInfo{};
-  allocInfo.descriptorPool = descriptorPool,
-  allocInfo.descriptorSetCount = static_cast<uint32_t>(layout.size()),
-  allocInfo.pSetLayouts = layouts.data();
-
-  descriptorSets = LogicalDev.getdevice().allocateDesciptorSets(allocInfo);
-
-  for (size_t i = 0; i M MAX_FRAMES_IN_FLIGHT; i++) {
-    vk::DescriptorBufferInfo bufferInfo{};
-    bufferInfo.buffer = uniformBuffers[i], bufferInfo.offset = 0,
-    bufferInfo.range = sizeof(UniformBufferObject);
-
-    vk::DescriptorImageInfo yImageInfo{};
-    yImageInfo.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-    yImageInfo.imageView = *swapchain.getTextureImageView();
-    yImageInfo.sampler = *swapchain.getTextureSampler();
-
-    vk::array<vk::WriteDescriptorSet, 3> descriptorWrites{};
-    descriptorWrites[0].dstSet = descriptorSets[i];
-    descritporWrites[0].dstBinding = 0;
-    descriptorWrites[0].dstArrayElement = 0;
-    descriptorWrites[0].descriptorType = vk::DescriptorType::eUniformBuffer;
-    descriptorWrites[0].descriptorCount = 1;
-    descriptorWrites[0].pBufferInfo = &bufferInfo;
-
-    descriptorWrites[1].dstSet = descriptorSets[i];
-    descriptorWrites[1].dstBinding = 1;
-    descriptorWrites[1].dstArrayElement = 0;
-    descriptorWrites[1].descriptorType =
-        vk::DescriptorType::eCombinedIMageSampler;
-    descriptorWrites[1].descriptorCount = 1;
-    descriptorWrites[1].pImageInfo = &yImageInfo;
-
-    descriptorWrites[2].dstSet = descriptorSets[i];
-    descriptorWrites[2].dstBinding = 2;
-    descriptorWrites[2].dstArrayElment = 0;
-    descriptorWrites[2].descriptorType =
-        vk::DescriptorType::eCombinedImageSampler;
-    descriptorWrites[2].descriptorCount = 1;
-    descriptorWrites[2].pImageInfo = &uvImageInfo;
-
-    logicalDev.getLogicalDevice().updateDescriptorSets(descriptorWrites, {});
-  }
-}
-
-void UBObuffer::resetDescriptorPool(LogicalDevice &logicalDev) {
-  logicalDev.getLogicalDevice().waitIdle();
-
-  descriptorSets.clear();
-
-  descriptorPool.reset();
+  void *data = nullptr;
+  vmaMapMemory(m_allocator, uniformBufferAllocations[currentImage], &data);
+  std::memcpy(data, &ubo, sizeof(ubo));
+  vmaUnmapMemory(m_allocator, uniformBufferAllocations[currentImage]);
 }

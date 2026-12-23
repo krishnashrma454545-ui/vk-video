@@ -1,11 +1,19 @@
 #include "app.hpp"
-#include "glm/glm.hpp"
-#include "imgui.h"
-#include "imguiUi.hpp"
-#include <sys/poll.h>
 
-constexpr uint32_t width = 1920;
-constexpr uint32_t height = 1080;
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+constexpr uint32_t kWidth = 1280;
+constexpr uint32_t kHeight = 720;
+
+std::vector<const char *> validationLayers = {
+    "VK_LAYER_KHRONOS_validation"};
+} // namespace
 
 void Application::run() {
   initWindow();
@@ -14,327 +22,263 @@ void Application::run() {
   cleanup();
 }
 
-Application::Application()
-    : m_window(nullptr), presentCompleteSemaphores(),
-      renderFinishedSemaphores(), inFlightFences(),
-      m_CommandPool(std::make_shared<CommandPool>()) {}
+void Application::initWindow() {
+  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+  glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+
+  m_window = glfwCreateWindow(kWidth, kHeight, "Vulkan Video Player", nullptr,
+                              nullptr);
+  if (m_window == nullptr) {
+    throw std::runtime_error("Application: failed to create GLFW window");
+  }
+
+  glfwSetWindowUserPointer(m_window, this);
+  glfwSetFramebufferSizeCallback(m_window,
+                                 &Application::framebufferResizeCallback);
+}
 
 void Application::initVulkan() {
-  std::cout << "Vulkan initalized ";
-  m_instance.createInstance();
-  m_logicalDevice.createPhysicalDevice(m_physicalDevice);
-  m_physicalDevice.createPhysicaldevice(m_physicalDevice, m_instance);
-  m_logicalDevice.findLogicaldevice(m_physicalDevice, instance);
-  m_swapchain.createImageViews(m_logicalDevice);
-  m_UniformBuffer.createDescriptorSetLayout(
-      m_logicalDevice, m_commandPool->GetMaxFramesInFlight());
-    m_graphicPipeline.Init(m_logicalDevice,m_swapchain,GetExtent()),
-      m_UniformBuffer,m_swapChain.getSurfaceFormat());
+  m_logicalDevice.init(m_window);
+  m_swapchain.init(m_logicalDevice, m_window);
 
-    m_CommandPool->Init(m_logicalDevice);
+  m_commandPool.Init(m_logicalDevice);
+  m_commandPool.createCommandBuffer(m_logicalDevice);
 
-    m_videoPlayer = std::make_unique<videoply>();
+  m_textureY = std::make_unique<vktexture>();
+  m_textureY->CreateTextureForVideo(m_logicalDevice, m_commandPool, 1, 1,
+                                    vk::Format::eR8Unorm);
+  const uint8_t blackY[1] = {0};
+  m_textureY->updateTexture(blackY, 1, 1, m_logicalDevice, m_commandPool);
 
-    m_textureY = std::make_unique<texturevk>();
-    m_textureY->setAllocator(m_logicalDevice.GetAllocator());
-    m_textureY->CreateTextureForVideo(m_Uniformbuffer, m_logicalDevice,
-                                      *m_CommandPool, 1, 1,
-                                      vk::Format::eR8Unorm);
-    {
-      uint8_t blackY[1] = {0};
-      m_textureY->updateTexture(blackY, 1, 1, m_logicalDevice, *m_CommandPool);
-    }
+  m_textureUV = std::make_unique<vktexture>();
+  m_textureUV->CreateTextureForVideo(m_logicalDevice, m_commandPool, 1, 1,
+                                     vk::Format::eR8G8Unorm);
+  const uint8_t blackUV[2] = {128, 128};
+  m_textureUV->updateTexture(blackUV, 1, 1, m_logicalDevice, m_commandPool);
 
-    m_textureUV = std::make_unique<texturevk>();
-    m_textureUV->setAllocator(m_logicalDevice.GetAllocator());
-    m_tectureUV->CreateTextureForVideo(m_Uniformbuffer, m_logicalDevice,
-                                       *m_CommandPool, 1, 1,
-                                       vk::Format::eR8G8Unorm);
+  m_uniformBuffer.createDescriptorSetLayout(m_logicalDevice);
+  const uint32_t frameCount = m_commandPool.GetMaxFramesInFlight();
+  m_uniformBuffer.createUniformBuffers(m_logicalDevice, frameCount);
+  m_uniformBuffer.createDescriptorPool(m_logicalDevice, frameCount);
+  m_uniformBuffer.createDescriptorSets(
+      m_logicalDevice, *m_textureY->getImageView(), *m_textureY->getSampler(),
+      *m_textureUV->getImageView(), *m_textureUV->getSampler(), frameCount);
 
-    {
-      uint8_t blackUV[2] = {128, 128};
-      m_textureUV->updateTexture(blackUV, 1, 1, m_logicalDevice,
-                                 *m_CommandPool);
-    }
+  m_graphicPipeline.init(m_logicalDevice, m_swapchain,
+                         *m_uniformBuffer.getDescriptorSetLayout());
+  m_vertexBuffer.init(m_logicalDevice, m_commandPool, m_vertices, m_indices);
 
-    m_swapchain.createYTextureImageView(m_logicalDevice, *m_textureY,
-                                        vk::Format::eR8Unorm);
-    m_swapchain.createUVTextureImageView(m_logicalDevice, *m_textureUV,
-                                         vk::Format::eR8G8Unorm);
+  m_videoPlayer = std::make_unique<videoply>();
 
-    m_swapchain.createTextureSampler(m_logicalDevice, m_physicalDevice);
-    m_Uniformbuffer.createUniformBuffers(*m_CommandPool, m_physicalDevice,
-                                         m_logicalDevice);
-    m_Uniformbuffer.createDescriptorPool(m_logicalDevice, &*m_CommandPool,
-                                         m_CommandPool->GetMaxFrameInFlight());
-    m_Uniformbuffer.createDescriptorSets(m_logicalDevice, *m_CommandPool,
-                                         m_CommandPool->GetMaxFrameInFlight(),
-                                         m_Swapchain());
-    const auto &commandPool = m_CommandPool->CommandPool();
-    m_vertexBuffer.createVerteBuffers(*m_CommandPool, m_PhysicalDevice,
-                                      m_logicalDevice);
-    m_vertexBuffer.createIndexBuffer(commandPool, m_physicalDevice,
-                                     m_logicalDevice, indices);
-    m_CommandPool->createCommandBuffer(m_logicalDevice);
-    createSyncObjects();
+  m_imguiRender.init(m_logicalDevice, m_imguiPool, m_swapchain.getImageCount(),
+                     m_swapchain.getSurfaceFormat().format, m_window);
+  createSyncObjects();
+}
 
-    VkInstance vkInst = *m_instnace.instance();
-    VkPhysicalDevice vkPhys = *m_PhyscialDevice.device();
-    VkQueue vkQueue = *m_physicalDevice.GetQueue();
-    m_imguiRender.init(
-        m_logicalDevice, m_imguiPool, vkInst, vkPhys, vkQueue,
-        static_cast<uint32_t>(m_swapchain.GetImage().size()),
-        static_cast<VkFormat>(m_swapchain, GetSurfaceFormat().format), nullptr,
-        m_window, m_CommandPool->GetCommandBuffer());
+void Application::createSyncObjects() {
+  auto &device = m_logicalDevice.getdevice();
+  const uint32_t frameCount = m_commandPool.GetMaxFramesInFlight();
 
-    lastFrameTime = std::chrono::high_resolution_clock::now();
+  m_presentCompleteSemaphores.clear();
+  m_inFlightFences.clear();
+  m_renderFinishedSemaphores.clear();
+
+  for (uint32_t i = 0; i < frameCount; ++i) {
+    m_presentCompleteSemaphores.emplace_back(device, vk::SemaphoreCreateInfo{});
+    vk::FenceCreateInfo fenceInfo{};
+    fenceInfo.flags = vk::FenceCreateFlagBits::eSignaled;
+    m_inFlightFences.emplace_back(device, fenceInfo);
+  }
+
+  for (uint32_t i = 0; i < m_swapchain.getImageCount(); ++i) {
+    m_renderFinishedSemaphores.emplace_back(device,
+                                            vk::SemaphoreCreateInfo{});
+  }
 }
 
 void Application::mainLoop() {
-  std::cout << "Entering main loop";
   while (!glfwWindowShouldClose(m_window)) {
     glfwPollEvents();
     drawFrame();
   }
-  m_logicalDevice.getLogicalDevice().waitIdle();
+  m_logicalDevice.waitIdle();
 }
 
 void Application::cleanup() {
+  if (m_logicalDevice.GetAllocator() != nullptr) {
+    m_logicalDevice.waitIdle();
+  }
   m_imguiRender.cleanupImgui();
-
-  m_tedtureY.reset();
-  m_textureUV.reset();
   m_videoPlayer.reset();
-  m_CommandPool.reset();
-
-  glfwDestroyWindow(m_window);
-  glfwTerminate();
-  std::cout << "cleanup complete";
 }
 
 void Application::recreateSwapChain() {
-  int width = 0, height = 0;
+  int width = 0;
+  int height = 0;
   glfwGetFramebufferSize(m_window, &width, &height);
-  while (width == 0 || height = 0) {
+  while ((width == 0 || height == 0) && !glfwWindowShouldClose(m_window)) {
     glfwGetFramebufferSize(m_window, &width, &height);
     glfwWaitEvents();
   }
-  auto &device = m_logicalDevice.getLogicalDevice();
-  device.waitIdle();
-
-  m_swapchain.cleanupSwapChain();
-
-  m_swapchain.createSwapChain(m_physicalDevice, m_logicalDevice, *m_window);
-  m_swapchain.createImageView(m_logicalDevice);
-}
-
-void Application::framebufferResizeCallback(GLFwindow *window, int width,
-                                            int height) {
-  auto app = reinterpret_cast<Application *>(glfwGetWindowUserPointer(window));
-  app->recreateSwapChain();
-}
-
-void Application::frameBufferResizeCallback() {}
-
-void Application::initWindow() {
-  std::cout << "window complete ";
-  glfwInit();
-
-  if (!glfwInit()) {
-    throw std::runtime_error("failed to  intialized GLFW");
+  if (glfwWindowShouldClose(m_window)) {
+    return;
   }
 
-  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-  glfwWindowHint(GLFW_RESIZEABLE, GLFW_TRUE);
+  m_logicalDevice.waitIdle();
+  m_swapchain.recreate(m_logicalDevice, m_window);
+  createSyncObjects();
+}
 
-  m_window = glfwCreateWindow(WIDTH, HEIGHT, "VULKAN Player", nullptr, nullptr);
-  if (m_window == nullptr) {
-    throw std::runtime_error("Failed to create GFLW window");
-  };
+void Application::loadVideo(const std::string &path) {
+  if (!m_videoPlayer->open(path)) {
+    return;
+  }
+  m_logicalDevice.waitIdle();
+  m_videoPlayer->decodeNextFrame();
 
-  glfwSetWindowUserPointer(m_window, this);
-  glfwSetFramebufferSizeCallback("Failed to create GLFW window");
+  const uint32_t width = static_cast<uint32_t>(m_videoPlayer->getWidth());
+  const uint32_t height = static_cast<uint32_t>(m_videoPlayer->getHeight());
+  if (width == 0 || height == 0) {
+    return;
+  }
+
+  m_textureY = std::make_unique<vktexture>();
+  m_textureY->CreateTextureForVideo(m_logicalDevice, m_commandPool, width,
+                                    height, vk::Format::eR8Unorm);
+  m_textureY->updateTexture(m_videoPlayer->getYPlane(), width, height,
+                            m_logicalDevice, m_commandPool);
+
+  m_textureUV = std::make_unique<vktexture>();
+  m_textureUV->CreateTextureForVideo(m_logicalDevice, m_commandPool, width / 2,
+                                     height / 2, vk::Format::eR8G8Unorm);
+  m_textureUV->updateTexture(m_videoPlayer->getUVPlane(), width / 2, height / 2,
+                             m_logicalDevice, m_commandPool);
+
+  const uint32_t frameCount = m_commandPool.GetMaxFramesInFlight();
+  m_uniformBuffer.resetDescriptorPool(m_logicalDevice, frameCount);
+  m_uniformBuffer.createDescriptorSets(
+      m_logicalDevice, *m_textureY->getImageView(), *m_textureY->getSampler(),
+      *m_textureUV->getImageView(), *m_textureUV->getSampler(), frameCount);
+
+  m_videoLoaded = true;
+  m_lastFrameTime = std::chrono::high_resolution_clock::now();
 }
 
 void Application::drawFrame() {
+  auto &device = m_logicalDevice.getdevice();
+  auto &queue = m_logicalDevice.GetQueue();
+  uint32_t &frameIndex = m_commandPool.GetFrameIndex();
+  const uint32_t maxFramesInFlight = m_commandPool.GetMaxFramesInFlight();
+  const uint32_t frame = frameIndex;
 
-  const auto &queue = m_logicalDevice.GetQueue();
-  const auto &device = m_logicalDevice.getDevice();
-  auto MAX_FRAMES_IN_FLIGHT = m_CommandPool->GetMaxFramesInFlight();
-  double syncThreeshold = 0.1;
-  double audioTime = m_videoPlayer->getAudioClock();
-  double videoTime = m_videoPlayer->getVideoClock();
-  double diff = videoTime - audioTime;
+  const vk::Result waitResult =
+      device.waitForFences(*m_inFlightFences[frame], VK_TRUE, UINT64_MAX);
+  if (waitResult != vk::Result::eSuccess) {
+    throw std::runtime_error("Application: failed to wait for frame fence");
+  }
 
-  queue.waitIdle();
-  const auto &swapChain = m_swapchain.getSwapChain();
+  auto [acquireResult, imageIndex] =
+      m_swapchain.getSwapChain().acquireNextImage(
+          UINT64_MAX, *m_presentCompleteSemaphores[frame], nullptr);
+  if (acquireResult == vk::Result::eErrorOutOfDateKHR) {
+    recreateSwapChain();
+    return;
+  }
+  if (acquireResult != vk::Result::eSuccess &&
+      acquireResult != vk::Result::eSuboptimalKHR) {
+    throw std::runtime_error(
+        "Application: failed to acquire swap chain image");
+  }
 
-  auto fenceResult =
-      device.waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
+  device.resetFences(*m_inFlightFences[frame]);
 
   if (m_imguiRender.hasFileRequest()) {
-    std::string path = m_imguiRender.consumeFileRequest();
+    loadVideo(m_imguiRender.consumeFileRequest());
+  }
 
-    if (m_videoPlayer->open(path)) {
-      m_videoPlayer->decodeNextFrame();
-
-      int vidW = m_videoPlayer->getWidth();
-      int vidH = m_videoPlayer->getHeight();
-
-      m_textureY = std::make_unique<TextureVk>();
-      m_textureY->setAllocator(m_logicalDevice.GetAllocator());
-      m_textureY->CreateTextureForVideo(m_Uniformbuffer, m_logicalDevice,
-                                        *m_commandPool, vidw, vidH,
-                                        m_logicalDevice, *m_CommandPool);
-
-      m_textureUV = std::make_unique<Texturevk>();
-      m_textureUV->setAllocator(m_logicalDevice.GetAllocator());
-      m_textureUV->CreateTextureForVideo(m_Uniformbuffer, m_logicalDevice,
-                                         *m_CommandPool, vidW / 2, vidH / 2,
-                                         vk::Format::eR8G8Unorm);
-
-      m_textureUV->updateTexture(m_videoPlayer->getUVPlane(), vidW / 2,
-                                 vidH / 2, m_logicalDevice, *CommandPool);
-
-      m_swapchain.createYTextureImageView(m_logicalDevice, *m_textureY,
-                                          vk::Format::eR8Unorm);
-      m_swapchain.createUVTextureImageView(m_logicalDevice, *m_textureUV,
-                                           vk::Format::eR8G8Unorm);
-
-      m_swapchain.createTextureSampler(m_logicalDevice, m_physicalDevice);
-
-      m_Uniformbuffer.resetDescriptorPool(m_logicalDevice);
-      m_Uniformbuffer.createDescriptorSet(m_logicalDevice, *m_CommandPool,
-                                          m_CommandPool->GetMaxFramesInFlight(),
-                                          m_swapchain);
-      m_videoLoaded = true;
-      );
+  if (m_videoLoaded && m_videoPlayer->isPlaying()) {
+    const auto now = std::chrono::high_resolution_clock::now();
+    const double elapsed =
+        std::chrono::duration<double>(now - m_lastFrameTime).count();
+    if (elapsed >= m_videoPlayer->getFrameDuration()) {
+      if (m_videoPlayer->decodeNextFrame()) {
+        const uint32_t width =
+            static_cast<uint32_t>(m_videoPlayer->getWidth());
+        const uint32_t height =
+            static_cast<uint32_t>(m_videoPlayer->getHeight());
+        m_textureY->updateTexture(m_videoPlayer->getYPlane(), width, height,
+                                  m_logicalDevice, m_commandPool);
+        m_textureUV->updateTexture(m_videoPlayer->getUVPlane(), width / 2,
+                                   height / 2, m_logicalDevice, m_commandPool);
+      }
+      m_lastFrameTime = now;
     }
   }
 
-  if (m_videoLoaded) {
-    bool frameUploaded = false;
-    if (m_videoLoaded && m_videoPlayer->isPlaying()) {
-      double audioTime = m_videoPlayer->getAudioClock();
-      double videoTime = m_videoPlayer->getVideoClock();
-      double diff = videoTime - audioTime;
+  const auto extent = m_swapchain.getExtent();
+  const float videoWidth =
+      m_videoLoaded ? static_cast<float>(m_videoPlayer->getWidth()) : 1.0f;
+  const float videoHeight =
+      m_videoLoaded ? static_cast<float>(m_videoPlayer->getHeight()) : 1.0f;
+  m_uniformBuffer.updateUniformBuffer(
+      frame, static_cast<float>(extent.width),
+      static_cast<float>(extent.height), videoWidth, videoHeight);
 
-      double sync_threshold =
-          std::max(0.01, 1.0 / m_videoPlayer->getFrameRate());
-      if (diff > sync_threshold) {
+  m_commandPool.recordCommandbuffer(m_vertexBuffer, m_graphicPipeline,
+                                    imageIndex, m_swapchain, m_uniformBuffer,
+                                    &m_imguiRender, m_videoPlayer.get());
 
-      }
-
-      else {
-        if (m_videoPlayer->decodeNextFrame()) {
-          int vidW = m_videoPlayer->getWidth();
-          int vidH = m_videoPlayer->getHeight();
-
-          m_textureY->updateTexture(m_videoPlayer->getYPlane(), vidW / 2,
-                                    vidH / 2, m_logicalDevice, *m_CommandPool);
-        }
-
-        if (diff < 1.0) {
-          m_videoPlayer->decodeNextFrame();
-        }
-      }
-    }
-  }
-
-  auto extent = m_swapchian.GetExtent();
-  float vidW =
-      m_videoLoaded ? static_cast<float>(m_videoPlayer->getWidth()) : 1.f;
-  float vidH =
-      m_videoLoaded ? static_cast<float>(m_videoPlayer->getHeight()) : 1.f;
-
-  m_Uniformbuffer.updateUniformBuffer(
-      frameIndex, static_cast<float>(extent.width),
-      static_cast<float>(extent.height), vidW, vidH);
-
-  if (fenceResult != vk::Result::eSuccess) {
-    throw std::runtime_error("failed to wait for fence!");
-  }
-
-  auto [result, imageIndex] = swapChain.acquirejNextImage(
-      UINT64_MAX, *presentCompleteSemaphores[frameIndex], nullptr);
-  if (result == vk::Result::eErrorOutOfDateKHR) {
-    recreateSwapChain();
-    return;
-  } else if (result != vk::Result::eSuccess &&
-             result != vk::Result::eSuboptimalKHR) {
-    assert(result == vk::Result::eTimeout || vk::result::eNotReady);
-    throw std::runtime_error("failed to acquire swap chain image!");
-  }
-
-  auto &vertexBuffer = m_vertexBuffer.get();
-  const auto &IndexBuffer = m_vertexBuffer.getIndexBuffer();
-  auto &indices = m_vertexBuffer.getIndices();
-  m_CommandPool->recordCommandBuffer(
-      vertex, m_graphicPipeline, imageIndex, m_swapchain, IndexBuffer, indices,
-      m_Uniformbuffer.getDescriptorSets(), &imguiRender, *&m_videoPlayer);
-
-  device.resetFences(*inFlightFences[frameIndex]);
-
-  vk::PipelineStageFlags waitDestinationStageMask(
-      vk::PipelineStageFlagBits::eColorAttachmentOutput);
-
+  vk::PipelineStageFlags waitStage =
+      vk::PipelineStageFlagBits::eColorAttachmentOutput;
   vk::SubmitInfo submitInfo{};
   submitInfo.waitSemaphoreCount = 1;
-  submitInfo.pWaitSemaphores = &*presentCompleteSemaphores[frameIndex];
-  submitInfo.pWaitDstStageMask = &waitDestinationStageMask;
-  submitinfo.commandBufferCount = 1;
-
-  submitInfo.pCommandBuffers = &*m_CommandPool->GetCommandBuffer();
+  submitInfo.pWaitSemaphores = &*m_presentCompleteSemaphores[frame];
+  submitInfo.pWaitDstStageMask = &waitStage;
+  submitInfo.commandBufferCount = 1;
+  vk::CommandBuffer cmd = *m_commandPool.GetCommandBuffer();
+  submitInfo.pCommandBuffers = &cmd;
   submitInfo.signalSemaphoreCount = 1;
-  submitInfo.pSignalSemaphores = &*renderFinishedSemaphores[imageIndex];
+  submitInfo.pSignalSemaphores = &*m_renderFinishedSemaphores[imageIndex];
 
-  queue.submit(submitInfo, *inFlightFences[frameIndex]);
-  result =
-      device.waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
-  if (result == vk::Result::eErrorOutOfDateKHR) {
+  queue.submit(submitInfo, *m_inFlightFences[frame]);
+
+  vk::PresentInfoKHR presentInfo{};
+  presentInfo.waitSemaphoreCount = 1;
+  presentInfo.pWaitSemaphores = &*m_renderFinishedSemaphores[imageIndex];
+  presentInfo.swapchainCount = 1;
+  vk::SwapchainKHR swapchainHandle = *m_swapchain.getSwapChain();
+  presentInfo.pSwapchains = &swapchainHandle;
+  presentInfo.pImageIndices = &imageIndex;
+
+  const vk::Result presentResult = queue.presentKHR(presentInfo);
+  if (presentResult == vk::Result::eSuboptimalKHR ||
+      presentResult == vk::Result::eErrorOutOfDateKHR || m_framebufferResized) {
+    m_framebufferResized = false;
     recreateSwapChain();
-    return;
-  }
-  if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
-    assert(result == vk::Result::eTimeout || result == vk::Result::eNotReady);
-    throw std::runtime_error("failed to acquire swap chain image!");
+  } else if (presentResult != vk::Result::eSuccess) {
+    throw std::runtime_error("Application: failed to present swap chain image");
   }
 
-  vk::PresentInfoKHR presentInfoKHR{};
-  presentInfoKHR.waitSemaphoreCount = 1;
-  presentInfoKHR.pWaitSemaphores = &*renderFinishedSemaphores[imageIndex];
-  presentInfoKHR.swapchainCount = 1;
-  presentInfoKHR.pSwapChains = &*swapChain;
-  presentInfoKHR.pImageIndices = &imageIndex;
-
-  result = queue.presentKHR(presentInfoKHR);
-
-  switch (result) {
-  case vk::Result::eSuccess:
-    break;
-  case vk::Result::eSuboptimalKHR;
-      std::cout
-      << "vk::Queue::presentKHR retured vk::Result::eSuboptimalKHR !\n";
-      break; default:
-    break;
-  }
-  frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
+  frameIndex = (frame + 1) % maxFramesInFlight;
 }
 
-void Application::createSyncObjects() {
-  const auto &MAX_FRAMES_IN_FLIGHT = m_CommandPool->GetMaxFramesInFlight();
-  const auto &device = m_logicalDevice.getdevice();
-  auto &swapChainImages = m_swapchain.GetImage();
-  assert(presentCompleteSemaphores.empty());
-  assert(renderFinishedSemaphores.empty());
-  assert(inFLightFences.empty());
-  for (size_t i = 0; i < swapChainImages.size(); i++) {
-    renderFinishedSemaphores.emplace_back(device, vk::SemaphroeCreateInfo());
-
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-      presentCompleteSemaphores.emplace_back(device, vk::SemaphoreCreateInfo());
-      inFlightFences.emplace_back(
-          device, vk::FenceCreateInfo{vk::FenceCreateFlagBits::eSignaled});
-    }
+void Application::framebufferResizeCallback(GLFWwindow *window, int width,
+                                            int height) {
+  (void)width;
+  (void)height;
+  auto *app = static_cast<Application *>(glfwGetWindowUserPointer(window));
+  if (app != nullptr) {
+    app->m_framebufferResized = true;
   }
+}
+
+int main() {
+  try {
+    Application app;
+    app.run();
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << std::endl;
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
 }

@@ -3,7 +3,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <libavutil/pixfmt.h>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,6 +13,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixfmt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
@@ -40,7 +40,7 @@ public:
   int getWidth() const { return width; }
   int getHeight() const { return height; }
 
-  double getFrameRate() const { return width; }
+  double getFrameRate() const { return frameRate; }
   double getFrameDuration() const { return 1.0 / frameRate; }
 
   bool isFinished() const { return finished; }
@@ -57,7 +57,7 @@ public:
     if (!isplaying)
       return base;
 
-    double elapsed = get_system_time() - last_update;
+    double elapsed = get_system_time() - audioClockUpdateSystemTime.load();
     return base + elapsed;
   }
 

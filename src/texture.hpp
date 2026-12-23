@@ -1,31 +1,25 @@
 #pragma once
 #include "logicalDevice.hpp"
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
+#include "vk_mem_alloc.h"
+#include <vulkan/vulkan_raii.hpp>
+
+class CommandPool;
 
 class vktexture {
 public:
-  vktexture();
+  vktexture() = default;
   ~vktexture();
 
-  void CreateTexturevk(UBObuffer &buffer, LogicalDevice &logicaldev,
-                       CommandPool &commandpool, uint32_t width,
-                       uint32_t height);
-  void CreateTextureForVideo(UBOBuffer &Ubobuffer, LogicalDevice &logicaldev,
+  void CreateTextureForVideo(LogicalDevice &logicalDevice,
                              CommandPool &commandPool, uint32_t width,
                              uint32_t height,
                              vk::Format format = vk::Format::eR8G8B8A8Srgb);
   void updateTexture(const uint8_t *pixels, uint32_t width, uint32_t height,
-                     LogicalDevice &logicaldev, CommandPool &commandPool);
-  void CreateImage(uint32_t width, uint32_t height, vk::Format format,
-                   vk::ImageUsageFlags usage, VmaMemoryUsage memUsage,
-                   vk::ImageTiling tiling, vk::raii::Image &image,
-                   VmaAllocation &imageMemory, LogicalDevice &logicalDev);
+                     LogicalDevice &logicalDevice, CommandPool &commandPool);
+
   const vk::raii::Image &getTextureImage() const { return textureImage; }
-  const vk::raii::DeviceMemory &getTextureImageMemory() const {
-    return textureImageMemory;
-  }
-  void setAllocator(VmaAllocator allocator) { m_allocator = allocator; }
+  const vk::raii::ImageView &getImageView() const { return imageView; }
+  const vk::raii::Sampler &getSampler() const { return sampler; }
 
 private:
   static uint32_t bytesPerPixelForFormat(vk::Format format) {
@@ -35,7 +29,6 @@ private:
     case vk::Format::eR8G8Unorm:
       return 2;
     case vk::Format::eR8G8B8A8Srgb:
-      return 4;
     case vk::Format::eR8G8B8A8Unorm:
       return 4;
     default:
@@ -43,12 +36,15 @@ private:
     }
   }
 
-  vk::raii::Image textureImage = nullptr;
-  vk::raii::DeviceMemory textureImageMemory = nullptr;
+  vk::raii::Image textureImage{nullptr};
   VmaAllocation textureImageMemoryAlloc = nullptr;
-  vk::raii::Buffer stagingBuffer = nullptr;
+  vk::raii::ImageView imageView{nullptr};
+  vk::raii::Sampler sampler{nullptr};
+  vk::raii::Buffer stagingBuffer{nullptr};
   VmaAllocation stagingBufferMemory = nullptr;
-  VmaAllocation m_allocator = nullptr;
+  VmaAllocator m_allocator = nullptr;
   vk::Format m_format = vk::Format::eR8G8B8A8Srgb;
   uint32_t m_bpp = 4;
+  uint32_t m_width = 0;
+  uint32_t m_height = 0;
 };

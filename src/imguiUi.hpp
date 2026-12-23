@@ -1,67 +1,36 @@
 #pragma once
-#if defined(__INTELLISENSE__) || !defined(USE_CPP20_MODULES)
-#include <vulkan/vulkan_raii.hpp>
-#else
-import vulkan_hpp;
-#endif
-#define IMGUI_DEFINE_MATH_OPERATORS
-#include "vk_mem_alloc.h"
-#include <atomic>
-#include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_vulkan.h>
-#include <functional>
+#include "logicalDevice.hpp"
+
 #include <imgui.h>
 #include <string>
-#include <vector>
+#include <vulkan/vulkan_raii.hpp>
 
-struct IconTexture {
-  VkImage image = VK_NULL_HANDLE;
-  VmaAllocation allocation = VK_NULL_HANDLE;
-  VkImageView imageView = VK_NULL_HANDLE;
-  VkSampler sampler = VK_NULL_HANDLE;
-  ImTextureID textureID = (ImTextureID)0;
-}
+class videoply;
 
 class imguiRender {
 public:
-  void init(LogicalDevice &logicalDevice, vk::raii : DescriptorPool &imguiPool,
-            VkInstance &instance,
-            Vkphysicaldevice & physicalDevice & physDevice,
-            VKQueue &graphicsQueue, uint32_t swapchainImageCount,
-            VkFormat swapchainFormat, VkRenderPass renderPass,
-            GLFWwindow *window, const vk::raii::CommandBuffer &commandBuffer);
+  imguiRender() = default;
+  ~imguiRender() = default;
 
-  IconTexture loadTexture(const std::string &path);
+  void init(LogicalDevice &logicalDevice, vk::raii::DescriptorPool &imguiPool,
+            uint32_t swapchainImageCount, vk::Format swapchainFormat,
+            GLFWwindow *window);
 
   void RenderImgui(const vk::raii::CommandBuffer &commandBuffer, float width,
-                   float height, videoply &videoply);
+                   float height, videoply &videoPlayer);
 
   void cleanupImgui();
 
   bool hasFileRequest() const { return m_fileRequested; }
   std::string consumeFileRequest() {
     m_fileRequested = false;
-    std::string p = m_requestedPath;
+    std::string path = m_requestedPath;
     m_requestedPath.clear();
-    return p;
+    return path;
   }
 
 private:
-  VkDevice m_device = VK_NULL_HANDLE;
-  VkPhysicalDevice m_physDevice = VK_NULL_HANDLE;
-  VkQueue m_queue = VK_NULL_HANDLE;
-  VkCommandPool m_commnadPool = VK_NULL_HANDLE;
-  VmaAllocator m_allocator = VK_NULL_HANDLE;
-
-  std::vector<IconTexture> m_textures;
-
-  IconTexture m_playlcon;
-  IconTexture m_pauseIcon;
-  IconTexture m_forwardIcon;
-  IconTexture m_backwardIcon;
-
+  bool m_initialized = false;
   bool m_fileRequested = false;
   std::string m_requestedPath;
-
-  void submitSingleTimeCmd(std::function<void(VkCommadBuffer)> fn);
-}
+};

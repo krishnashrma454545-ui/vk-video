@@ -1,98 +1,160 @@
 #include "logicalDevice.hpp"
-#include "device.hpp"
-#include "physicaldevice.hpp"
-#include "vulkan/vulkan.hpp"
-#include <vulkan/vulkan.hpp>
-#include <vulkan/vulkan_core.h>
 
-LogicalDevice::LogicalDevice() {}
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
 
 LogicalDevice::~LogicalDevice() {
-  std::cout << "Logical Device Destrutor";
   if (m_allocator != nullptr) {
     vmaDestroyAllocator(m_allocator);
+    m_allocator = nullptr;
   }
 }
 
-void LogicalDevice::init() {}
-
-void LogicalDevice::findLogicalDevice(device &vkdevice, GLFWwindow *window) {
-  auto const &physicalDev = physicalDevice.device();
-
-  std::vector<vk::QueueFamilyProperties> queueFamilyProperties =
-      physcailDev.getQueueFamilyProperties();
-
-  for (uint32_t qfqIndex = 0; qfqIndex < queueFamilyProperties.size();
-       qfqIndex++) {
-    if ((queueFamilyPropertiesp[qfqIndex].queueFlags &
-         vk::QueueFlags::eGraphics) &&
-        physicalDev.getSurfaceSupportKHR(qfqIndex, *surface)) {
-      queueIndex = qfqIndex;
-      break;
-    }
+void LogicalDevice::waitIdle() {
+  if (device != nullptr) {
+    device.waitIdle();
   }
-  if (queueIndex == ~0) {
+}
+
+void LogicalDevice::init(GLFWwindow *window) {
+  if (window == nullptr) {
+    throw std::runtime_error("LogicalDevice::init: null GLFW window");
+  }
+
+  uint32_t extensionCount = 0;
+  const char *const *glfwExtensions =
+      glfwGetRequiredInstanceExtensions(&extensionCount);
+  if (glfwExtensions == nullptr || extensionCount == 0) {
     throw std::runtime_error(
-        "Could not find a queue graphic and present -> terminating");
+        "LogicalDevice::init: GLFW did not provide instance extensions");
   }
 
-  vk::StructureChain<vk::PhysicalDeviceFeatures2,
-                     vk::PhysicalDeviceVulkan13Features,
-                     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>
-      featureChain;
+  std::vector<const char *> extensions(glfwExtensions,
+                                       glfwExtensions + extensionCount);
 
-  auto &features2 = featureChain.get<vk::PhysicalDeviceFeatures2>();
-  auto &feature13 = featureChain.get<vk::PhysicalDeviceVulkan13Features>();
-  auto &featuresExt =
-      featureChain.get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+  vk::ApplicationInfo appInfo{};
+  appInfo.pApplicationName = "vk-video";
+  appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+  appInfo.pEngineName = "video-engine";
+  appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+  appInfo.apiVersion = vk::ApiVersion13;
 
-  features2.features.samplerAnisotropy = VK_TRUE;
+  vk::InstanceCreateInfo instanceInfo{};
+  instanceInfo.pApplicationInfo = &appInfo;
+  instanceInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+  instanceInfo.ppEnabledExtensionNames = extensions.data();
 
+  instance = vk::raii::Instance(context, instanceInfo);
+
+  VkSurfaceKHR rawSurface = VK_NULL_HANDLE;
+  if (glfwCreateWindowSurface(*instance, window, nullptr, &rawSurface) !=
+      VK_SUCCESS) {
+    throw std::runtime_error("LogicalDevice::init: failed to create surface");
+  }
+  surface = vk::raii::SurfaceKHR(instance, rawSurface);
+
+  std::vector<vk::raii::PhysicalDevice> physicalDevices =
+      instance.enumeratePhysicalDevices();
+
+  const vk::PhysicalDeviceVulkan13Features known13{};
+  size_t selectedIndex = physicalDevices.size();
+
+  for (size_t i = 0; i < physicalDevices.size(); ++i) {
+    auto &candidate = physicalDevices[i];
+
+    const auto properties = candidate.getProperties();
+    if (properties.apiVersion < vk::ApiVersion13) {
+      continue;
+    }
+
+    const auto queueFamilies = candidate.getQueueFamilyProperties();
+    uint32_t graphicsQueue = ~0u;
+    for (uint32_t q = 0; q < queueFamilies.size(); ++q) {
+      if ((queueFamilies[q].queueFlags & vk::QueueFlagBits::eGraphics) &&
+          candidate.getSurfaceSupportKHR(q, *surface)) {
+        graphicsQueue = q;
+        break;
+      }
+    }
+    if (graphicsQueue == ~0u) {
+      continue;
+    }
+
+    const auto availableExtensions =
+        candidate.enumerateDeviceExtensionProperties();
+    const bool hasSwapchain =
+        std::any_of(availableExtensions.begin(), availableExtensions.end(),
+                    [](const vk::ExtensionProperties &ext) {
+                      return std::strcmp(ext.extensionName,
+                                         vk::KHRSwapchainExtensionName) == 0;
+                    });
+    if (!hasSwapchain) {
+      continue;
+    }
+
+    auto features =
+        candidate.getFeatures2<vk::PhysicalDeviceFeatures2,
+                               vk::PhysicalDeviceVulkan13Features>();
+    const auto &features13 =
+        features.get<vk::PhysicalDeviceVulkan13Features>();
+    if (!features13.dynamicRendering || !features13.synchronization2) {
+      continue;
+    }
+
+    queueIndex = graphicsQueue;
+    selectedIndex = i;
+    break;
+  }
+
+  if (selectedIndex == physicalDevices.size()) {
+    throw std::runtime_error(
+        "LogicalDevice::init: failed to find a suitable Vulkan 1.3 GPU");
+  }
+
+  physicalDevice = std::move(physicalDevices[selectedIndex]);
+
+  vk::PhysicalDeviceVulkan13Features features13{};
   features13.dynamicRendering = VK_TRUE;
   features13.synchronization2 = VK_TRUE;
 
-  featuresEXT.extendedDynamicState = VK_TRUE;
+  vk::PhysicalDeviceFeatures2 features2{};
+  features2.pNext = &features13;
 
-  float queuePriority = 0.5f;
-  vk::DeviceQueueCreateInfo deviceQueueCreateInfo{};
-  deviceQueueCreateInfo.queueFamilyIndex = queueIndex;
-  deviceQueueCreateInfo.queueCount = 1;
-  deviceQueueCreateInfo.pQueuePriorites = &queuePriority;
+  const float queuePriority = 1.0f;
+  vk::DeviceQueueCreateInfo queueInfo{};
+  queueInfo.queueFamilyIndex = queueIndex;
+  queueInfo.queueCount = 1;
+  queueInfo.pQueuePriorities = &queuePriority;
 
-  vk::DeviceCreateInfo deviceCreateInfo{};
-  deviceCreateInfo.pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>();
-  deviceCreateInfo.queueNextInfoCount = 1;
-  deviceCreateInfo.pQueueCreateInfos = &deviceQueueCreateInfo,
-  deviceCreateInfo.enabledExtensionCount =
-      static_cast<uint32_t>(requiredDeviceExtension.size());
-  deviceCreateInfo.ppEnabledExtensionNames = requireDeviceExtension.data();
+  const std::vector<const char *> deviceExtensions = {
+      vk::KHRSwapchainExtensionName};
 
-  m_logicalDevice = vk::raii::Device(physicalDevice, deviceCreateInfo);
-  volkLoadDevice(*m_logicalDevice);
-  m_graphicQueue = vk::raii::Queue(m_logicalDevice, queueIndex, 0);
+  vk::DeviceCreateInfo deviceInfo{};
+  deviceInfo.pNext = &features2;
+  deviceInfo.queueCreateInfoCount = 1;
+  deviceInfo.pQueueCreateInfos = &queueInfo;
+  deviceInfo.enabledExtensionCount =
+      static_cast<uint32_t>(deviceExtensions.size());
+  deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
 
-  VmaVulkanFunctions vulkanFunctions = {};
+  device = vk::raii::Device(physicalDevice, deviceInfo);
+  m_graphicQueue = vk::raii::Queue(device, queueIndex, 0);
+
+  VmaVulkanFunctions vulkanFunctions{};
   vulkanFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
   vulkanFunctions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 
-  VmaAllocatorCreateInfo allocatorInfo = {};
+  VmaAllocatorCreateInfo allocatorInfo{};
   allocatorInfo.physicalDevice = *physicalDevice;
-  allocatorInfo.device = *m_logicalDevice;
-  allocatorInfo.instance = *Instance.instance();
+  allocatorInfo.device = *device;
+  allocatorInfo.instance = *instance;
   allocatorInfo.pVulkanFunctions = &vulkanFunctions;
   allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_3;
 
   if (vmaCreateAllocator(&allocatorInfo, &m_allocator) != VK_SUCCESS) {
-    throw std::runtime_error("failed to create VMA allocator!");
+    throw std::runtime_error(
+        "LogicalDevice::init: failed to create VMA allocator");
   }
-}
-
-void LogicalDevice::createSurface(device &devicevk, GLFWwindow *window) {
-
-  auto const &instance = devicevk.getInstance();
-  VkSurfaceKHR _surface;
-  if (glfwCreateWindowSurface(*instance, window, nullptr, &_surface) != 0) {
-    throw std::runtime_error("failed to create window surface!");
-  }
-  surface = vk::raii::SurfaceKHR(instance, _surface);
 }

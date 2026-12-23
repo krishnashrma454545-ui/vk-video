@@ -1,13 +1,20 @@
+#define MINIAUDIO_IMPLEMENTATION
+#include "video.hpp"
+
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
+#include <stdexcept>
+
+extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/pixfmt.h>
-#define MINIAUDIO_IMPLEMENTATION
-#include "video.hpp"
-#include <cstring>
-#include <stdexcept>
+}
+
+videoply::videoply() = default;
+videoply::~videoply() { cleanup(); }
 
 void videoply::run_audio(AVPacket *packet) {
   int ret = avcodec_send_packet(audioCodecCtx, packet);
@@ -353,7 +360,7 @@ bool videoply::decodeNextFrame() {
       int uvHeight = height / 2;
       int uvRowBytes = (width / 2) * 2;
       for (int row = 0; row < uvHeight; row++) {
-        memcpy(uvPlaneBuffer.data() + row + uvRowBytes,
+        memcpy(uvPlaneBuffer.data() + row * uvRowBytes,
                sourceFrame->data[1] + row * sourceFrame->linesize[1],
                uvRowBytes);
       }
@@ -496,7 +503,7 @@ double videoply::getProgressBar() {
 }
 
 double videoply::getTotalDuration() const {
-  if (formatCtx || formatCtx->duration == AV_NOPTS_VALUE)
+  if (!formatCtx || formatCtx->duration == AV_NOPTS_VALUE)
     return 0.0;
 
   return (double)formatCtx->duration / AV_TIME_BASE;

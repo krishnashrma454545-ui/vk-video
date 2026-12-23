@@ -1,37 +1,40 @@
 #pragma once
-#include "device.hpp"
-#include "physicaldevice.hpp"
+#include <vulkan/vulkan.hpp>
 #include <vulkan/vulkan_raii.hpp>
+
+#define GLFW_INCLUDE_VULKAN
+#include <GLFW/glfw3.h>
+
+#include <cstdint>
+#include <vector>
 
 #include "vk_mem_alloc.h"
 
 class LogicalDevice {
 public:
-  LogicalDevice();
+  LogicalDevice() = default;
   ~LogicalDevice();
-  void init();
 
-  void findLogicalDevice(physicalDevice &physicalDevice, device &vkDevice);
-  void createSurface(device &vkDevice, GLFWwindow *window);
+  void init(GLFWwindow *window);
+  void waitIdle();
+
+  vk::raii::Instance &getInstance() { return instance; }
+  vk::raii::PhysicalDevice &getPhysicalDevice() { return physicalDevice; }
+  vk::raii::Device &getdevice() { return device; }
+  vk::raii::Device &getLogicalDevice() { return device; }
+  vk::raii::Queue &GetQueue() { return m_graphicQueue; }
   vk::raii::SurfaceKHR &getSurface() { return surface; }
-  vk::raii::Device &getdevice() { return device; };
-  uint32_t const getQueueIndex() const { return queueIndex; }
-  vk::raii::Queue GetQueue() { return m_graphicQueue; }
-  VmaAllocator GetAllocator() { return m_allocator; }
+  uint32_t getQueueIndex() const { return queueIndex; }
+  VmaAllocator GetAllocator() const { return m_allocator; }
+  VmaAllocator getAllocator() const { return m_allocator; }
 
 private:
-  uint32_t queueIndex = ~0;
-
+  vk::raii::Context context;
+  vk::raii::Instance instance{nullptr};
+  vk::raii::PhysicalDevice physicalDevice{nullptr};
   vk::raii::Device device{nullptr};
-  vk::raii::Queue m_graphicQueue = nullptr;
-  vk::raii::SurfaceKHR surface = nullptr;
+  vk::raii::Queue m_graphicQueue{nullptr};
+  vk::raii::SurfaceKHR surface{nullptr};
+  uint32_t queueIndex = ~0u;
   VmaAllocator m_allocator = nullptr;
-
-  std::vector<const char *> requireDeviceExtension = {
-      vk::KHRSwapchainExtensionName,
-      vk::KHRSpirv14ExtensionName,
-      vk::KHRSynchronization2ExtensionName,
-      vk::KHRCreateRenderpass2ExtensionName,
-      vk::KHRDynamicRenderingExtensionName,
-  };
 };

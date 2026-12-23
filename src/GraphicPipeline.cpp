@@ -1,95 +1,109 @@
 #include "GraphicPipeline.hpp"
+
 #include "utils.hpp"
-#include "vulkan/vulkan.hpp"
-#include "vulkan/vulkan_raii.hpp"
+#include "vertexbuffer.hpp"
 
-GraphicPipeline::GraphicPipeline() {}
+#include <array>
+#include <stdexcept>
+#include <vector>
 
-GraphicPipeline::~GraphicPipeline() {}
+void GraphicPipeline::init(LogicalDevice &logicalDevice, SwapChain &swapChain,
+                           vk::DescriptorSetLayout descriptorSetLayout) {
+  auto &device = logicalDevice.getdevice();
+  const vk::Format colorFormat = swapChain.getSurfaceFormat().format;
 
-void GraphicPipeline::createGraphicPipeline() {
-  vk::raii::ShaderModule shaderModule =
-      createShaderModule(readFile("shader/basic.spv"));
+  const std::vector<char> shaderCode = readFile("shader/basic.spv");
+  vk::ShaderModuleCreateInfo moduleInfo{};
+  moduleInfo.codeSize = shaderCode.size();
+  moduleInfo.pCode = reinterpret_cast<const uint32_t *>(shaderCode.data());
+  vk::raii::ShaderModule shaderModule(device, moduleInfo);
 
-  vk::PipelineShaderStageCreateInfo verterShaderStageInfo{
-      .stage = vk::ShaderStageFlagBits::eVertex,
-      .module = shaderModule,
-      .pName = "vertMain"};
+  vk::PipelineShaderStageCreateInfo vertexStage{};
+  vertexStage.stage = vk::ShaderStageFlagBits::eVertex;
+  vertexStage.module = shaderModule;
+  vertexStage.pName = "vertMain";
 
-  vk::PipelineShaderStageCreateInfo fragShaderStageInfo{
-      .stage = vk::ShaderStageFlagBits::eFragment,
-      .module = shaderModule,
-      .pName = "fragMain"};
+  vk::PipelineShaderStageCreateInfo fragmentStage{};
+  fragmentStage.stage = vk::ShaderStageFlagBits::eFragment;
+  fragmentStage.module = shaderModule;
+  fragmentStage.pName = "fragMain";
 
-  vk::PipelineShaderStageCreateInfo shaderStage[] = {verterShaderStageInfo,
-                                                     fragShaderStageInfo};
+  const std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages = {
+      vertexStage, fragmentStage};
 
-  vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
-  vk::PipelineInputAssemblyStateCreateInfo inputAssembly{
-      .topology = vk::PrimitiveTopology::eTriangleFan};
+  const auto bindingDescription = Vertex::getBindingDescription();
+  const auto attributeDescriptions = Vertex::getAttributeDescriptions();
 
-  vk::PipelineViewportStateCreateInfo viewportState{.viewportCount = 1,
-                                                    .scissorCount = 1};
+  vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
+  vertexInputInfo.vertexBindingDescriptionCount = 1;
+  vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
+  vertexInputInfo.vertexAttributeDescriptionCount =
+      static_cast<uint32_t>(attributeDescriptions.size());
+  vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
 
-  vk::PipelineRasterizationStateCreateInfo rasterizer{
-      .depthClampEnable = vk::False,
-      .rasterizerDiscardEnable = vk::False,
-      .polygonMode = vk::PolygonMode::eFill,
-      .cullMode = vk::CullModeFlagBits::eBack,
-      .frontFace = vk::FrontFace::eClockwise,
-      .depthBiasEnable = vk::False,
-      .lineWidth = 1.0f};
+  vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
+  inputAssembly.topology = vk::PrimitiveTopology::eTriangleList;
 
-  vk::PipelineMultisampleStateCreateInfo multisampling{
-      .rasterizationSamples = vk::SamplerCountFlagBits::e1,
-      .sampleShadingEnable = vk::False};
+  vk::PipelineViewportStateCreateInfo viewportState{};
+  viewportState.viewportCount = 1;
+  viewportState.scissorCount = 1;
 
-  vk::PipelineColorBlendAttachmentState colorBlendAttachment{
-      .blendEnable = vk::False,
-      .colorWriteMask =
-          vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA};
+  vk::PipelineRasterizationStateCreateInfo rasterizer{};
+  rasterizer.depthClampEnable = VK_FALSE;
+  rasterizer.rasterizerDiscardEnable = VK_FALSE;
+  rasterizer.polygonMode = vk::PolygonMode::eFill;
+  rasterizer.cullMode = vk::CullModeFlagBits::eNone;
+  rasterizer.frontFace = vk::FrontFace::eCounterClockwise;
+  rasterizer.depthBiasEnable = VK_FALSE;
+  rasterizer.lineWidth = 1.0f;
 
-  vk::PipelineColorBlendStateCreateInfo colorBlending{
-      .logicOpEnable = vk::False,
-      .logicOp = vk::LogicOp::eCopy,
-      .attachmentCount = 1,
-      .pAttachments = &colorBlendAttachment};
+  vk::PipelineMultisampleStateCreateInfo multisampling{};
+  multisampling.rasterizationSamples = vk::SampleCountFlagBits::e1;
+  multisampling.sampleShadingEnable = VK_FALSE;
 
-  std::vector<vk::DynamicState> dynamicStates = {vk::DynamicState::eViewport,
-                                                 vk::DynamicState::eScissor};
+  vk::PipelineColorBlendAttachmentState colorBlendAttachment{};
+  colorBlendAttachment.blendEnable = VK_FALSE;
+  colorBlendAttachment.colorWriteMask =
+      vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+      vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
 
-  vk::PipelineDynamicStateCreateInfo dynamic{
-      .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-      .pDynamicStates = dynamicStates.data()};
+  vk::PipelineColorBlendStateCreateInfo colorBlending{};
+  colorBlending.logicOpEnable = VK_FALSE;
+  colorBlending.attachmentCount = 1;
+  colorBlending.pAttachments = &colorBlendAttachment;
 
-  vk::PipelineLayoutCreateInfo pipelineLayoutInfo{.setLayoutCount = 0,
-                                                  .pushConstantRangeCount = 0};
+  const std::array<vk::DynamicState, 2> dynamicStates = {
+      vk::DynamicState::eViewport, vk::DynamicState::eScissor};
 
-  pipelineLayout = vk::raii::PipelineLayout(device, pipelineLayoutInfo);
+  vk::PipelineDynamicStateCreateInfo dynamicState{};
+  dynamicState.dynamicStateCount =
+      static_cast<uint32_t>(dynamicStates.size());
+  dynamicState.pDynamicStates = dynamicStates.data();
 
-  vk::PipelineRenderingCreateInfo pipelineRendringCreateInfo{
-      .colorAttachmentCount = 1,
-      .pColorAttachmentFormats = &swapChainSurfaceFormat.format};
+  vk::PipelineLayoutCreateInfo layoutInfo{};
+  layoutInfo.setLayoutCount = 1;
+  layoutInfo.pSetLayouts = &descriptorSetLayout;
+  layoutInfo.pushConstantRangeCount = 0;
 
-  vk::StructureChain<vk::GraphicsPipelineCreateInfo,
-                     vk::PipelineRenderingCreateInfo>
-      pipelineCreateInfoChain = {
-          {.stageCount = 2,
-           .pStage = shaderStage,
-           .pVertexInputState = &vertexInputInfo,
-           .pInputAssemblyState = &inputAssembly,
-           .pViewportState = &viewportState,
-           .pRasterizaitonState = &rasterizer,
-           .pMultisampleState = &multisampling,
-           .pColorBlendState = &colorBlending,
-           .pDynamicState = &dynamicStates,
-           .layout = pipelineLayout,
-           .renderPass = nullptr},
-          {.colorAttachmentCount = 1,
-           .pColorAttachmentFormats = &swapChainSurfaceFormat.format}};
+  pipelineLayout = vk::raii::PipelineLayout(device, layoutInfo);
 
-  graphicPipeline = vk::raii::Pipeline(
-      device, nullptr,
-      pipelineCreateInfoChain.get<vk::GraphicPipelineCreateInfo>());
+  vk::PipelineRenderingCreateInfo renderingInfo{};
+  renderingInfo.colorAttachmentCount = 1;
+  renderingInfo.pColorAttachmentFormats = &colorFormat;
+
+  vk::GraphicsPipelineCreateInfo pipelineInfo{};
+  pipelineInfo.pNext = &renderingInfo;
+  pipelineInfo.stageCount = static_cast<uint32_t>(shaderStages.size());
+  pipelineInfo.pStages = shaderStages.data();
+  pipelineInfo.pVertexInputState = &vertexInputInfo;
+  pipelineInfo.pInputAssemblyState = &inputAssembly;
+  pipelineInfo.pViewportState = &viewportState;
+  pipelineInfo.pRasterizationState = &rasterizer;
+  pipelineInfo.pMultisampleState = &multisampling;
+  pipelineInfo.pColorBlendState = &colorBlending;
+  pipelineInfo.pDynamicState = &dynamicState;
+  pipelineInfo.layout = pipelineLayout;
+  pipelineInfo.renderPass = nullptr;
+
+  graphicPipeline = vk::raii::Pipeline(device, nullptr, pipelineInfo);
 }
