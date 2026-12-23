@@ -1,7 +1,5 @@
 #include "vertexbuffer.hpp"
-
 #include "commandPool.hpp"
-
 #include <cstring>
 #include <stdexcept>
 
@@ -61,9 +59,8 @@ void VertexBuffer::init(LogicalDevice &logicalDevice, CommandPool &commandPool,
   vk::raii::Buffer vertexStaging{nullptr};
   VmaAllocation vertexStagingAllocation = nullptr;
   createBuffer(m_allocator, device, vertexSize,
-               vk::BufferUsageFlagBits::eTransferSrc,
-               VMA_MEMORY_USAGE_CPU_ONLY, vertexStaging,
-               vertexStagingAllocation);
+               vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY,
+               vertexStaging, vertexStagingAllocation);
 
   void *vertexData = nullptr;
   vmaMapMemory(m_allocator, vertexStagingAllocation, &vertexData);
@@ -73,8 +70,7 @@ void VertexBuffer::init(LogicalDevice &logicalDevice, CommandPool &commandPool,
   createBuffer(m_allocator, device, vertexSize,
                vk::BufferUsageFlagBits::eTransferDst |
                    vk::BufferUsageFlagBits::eVertexBuffer,
-               VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer,
-               vertexBufferAllocation);
+               VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer, vertexBufferAllocation);
 
   commandPool.copyBuffer(vertexStaging, vertexBuffer, vertexSize,
                          logicalDevice);
@@ -84,9 +80,8 @@ void VertexBuffer::init(LogicalDevice &logicalDevice, CommandPool &commandPool,
   vk::raii::Buffer indexStaging{nullptr};
   VmaAllocation indexStagingAllocation = nullptr;
   createBuffer(m_allocator, device, indexSize,
-               vk::BufferUsageFlagBits::eTransferSrc,
-               VMA_MEMORY_USAGE_CPU_ONLY, indexStaging,
-               indexStagingAllocation);
+               vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY,
+               indexStaging, indexStagingAllocation);
 
   void *indexData = nullptr;
   vmaMapMemory(m_allocator, indexStagingAllocation, &indexData);
@@ -96,8 +91,7 @@ void VertexBuffer::init(LogicalDevice &logicalDevice, CommandPool &commandPool,
   createBuffer(m_allocator, device, indexSize,
                vk::BufferUsageFlagBits::eTransferDst |
                    vk::BufferUsageFlagBits::eIndexBuffer,
-               VMA_MEMORY_USAGE_GPU_ONLY, indexBuffer,
-               indexBufferAllocation);
+               VMA_MEMORY_USAGE_GPU_ONLY, indexBuffer, indexBufferAllocation);
 
   commandPool.copyBuffer(indexStaging, indexBuffer, indexSize, logicalDevice);
   destroyVmaBuffer(m_allocator, indexStaging, indexStagingAllocation);
@@ -199,8 +193,7 @@ void UBObuffer::resetDescriptorPool(LogicalDevice &logicalDevice,
 }
 
 void UBObuffer::createDescriptorSets(LogicalDevice &logicalDevice,
-                                     vk::ImageView yView,
-                                     vk::Sampler ySampler,
+                                     vk::ImageView yView, vk::Sampler ySampler,
                                      vk::ImageView uvView,
                                      vk::Sampler uvSampler,
                                      uint32_t frameCount) {
