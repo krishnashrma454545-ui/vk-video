@@ -24,6 +24,16 @@ public:
   }
 
   int current() const { return m_current; }
+  int indexOf(const std::filesystem::path &path) const;
+  int setCurrent(int index) { m_current = index; }
+
+  int next(bool userAction) const;
+  int previous() const;
+
+  Repeat repeat() const { return m_repeat; }
+  void setRepeat(Repeat r) { m_repeat = r; }
+  bool shuffle() const { return m_shuffle; }
+  void setShuffle(bool on);
 
 private:
   void reshuffle();
