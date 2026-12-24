@@ -111,3 +111,59 @@ void Playlist::clear() {
   m_order.clear();
   m_current = -1;
 }
+
+void Playlist::remove(int index) {
+  if (index < 0 || index >= size())
+    return;
+  m_items.erase(m_items.begin() + index);
+  m_order.erase(std::find(m_order.begin(), m_order.end(), index));
+
+  for (int &o : m_order) {
+    if (o > index)
+      --o;
+  }
+  if (m_current == index)
+    m_current = -1;
+  else if (m_current > index)
+    --m_current;
+}
+
+void Playlist::replace(int index, const fs::path &path) {
+  if (index >= 0 && index < size())
+    m_items[static_cast<size_t>(index)] = absolutePath(path);
+}
+
+int Playlist::next(bool userAction) const {
+  if (m_items.empty())
+    return -1;
+  if (m_current < 0)
+    return m_order.front();
+  if (!userAction && m_repeat == Repeat::One)
+    return m_current;
+
+  const auto it = std::find(m_order.begin(), m_order.end(), m_current);
+  const size_t pos = static_cast<size_t>(it - m_order.begin());
+  if (pos + 1 < m_order.size())
+    return m_order[pos + 1];
+  return (m_repeat != Repeat::Off || userAction) ? m_order.front() : -1;
+}
+
+int Playlist::previous() const {
+  if (m_items.empty())
+    return -1;
+  if (m_current < 0)
+    return m_order.back();
+  const auto it = std::find(m_order.begin(), m_order.end(), m_current);
+  const size_t pos = static_cast<size_t>(it - m_order.begin());
+  return pos > 0 ? m_order[pos - 1] : m_order.back();
+}
+
+void Playlist::reshuffle() {
+  std::iota(m_order.begin(), m_order.end(), 0);
+  std::shuffle(m_order.begin(), m_order.end(), m_rng);
+
+  if (m_current >= 0) {
+    auto it = std::find(m_order.begin(), m_order.end(), m_current);
+    std::rotate(m_order.begin(), it, it + 1);
+  }
+}
