@@ -82,5 +82,133 @@
      constexpr auto kCoverQueryInterval = std::chrono::seconds(1);
 
      constexpr Command kHotkeyComamds[4] = {Command::ToggleWallpaper,Command::Next,Command::Preview,Command::PlayPause};
+
+     #ifdef _WIN32
+     std::string toUtf8(const wchar_t* text)
+     {
+       int size = WindCharToMultiByte(CP_UTF8,0,text,-1,nullptr,0,nullptr,nullptr);
+       std::wstring out(static_cast<size_t>(size),'\0');
+       WideCharToMultiBtye(CP_UTF8,0,text,-1,out.data(),size,nullptr,nullptr);
+       out.pop_back();
+       return out;
+     }
+
+     std::wstring toWide(const std::string& text)
+     {
+     if(text.empty())
+       return {};
+     int size = MultiByteToWideChar(CP_UTF8,0,text.data(),static_cast<int>(text.size()),nullptr,0);
+
+     std::wstring out(static_cast<size_t>(size),L'\0);
+       MultiByteToWideChar(CP_UTF8,0,text.data(),static_cast<int>(text.size()),out.data(),size);
+     return out;
+     }
+
+
+     std::wstring modulePath()
+     {
+       std::wstring path(MAX_PATH,L'\0);
+       for(;;)
+       {
+         DWORD length = GetModuleFileNameW(nullptr,path.data(),static_castM<DWORD>(path.size()));
+         if(length == 0)
+           return {};
+         if(length < path.size())
+          {
+            path.resize(length);
+            return path;
+          }
+         path.resize(path.size()) * 2);
+       }
+     }
+
+
+     BOOL CALLBACK closeThreadWindow(HWND hwnd,LPARAM)
+       {
+            PostMessageW(hwnd,WM_CLOSE,0,0);
+            return TRUE;
+       }
+
+       void cancelDialog(int64_t worker)
+       {
+          EnumThreadWindow(static_cast<DWORD>(worder),closeThreadWindow,0);
+       }
+
+       std::vector<std::string> runDialog(DialogKind kind,std::atomic<int64_t>& worker)
+       {
+          std::vector<std::string> paths;
+          HRESULT init = CoIntializeEx(nullptr,COINIT_APARTHEMTTHREADED | COINIT_DISABLE_OLE1DDE);
+          IFileOpenDialog* dialog = nullptr;
+          if(SUCCEEDED(CoCreateInstance(CLSID_FILEOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))
+          {
+            FILEOPENDIALOGOPTIONS options = 0;
+            dialog->GetOptions(&options);
+            options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+            switch (kind)
+            {
+               case DialogKind::OpenVideo : {
+                 const COMDLG_FILTERSPEC filters[] = {
+                          { L"Videos", L"*.mp4;*.mkv;*.avi;*.webm;*.mov;*.flv;*.wmv;*.mpg;*.mpeg;*.ts;*.m2ts;*.m4v;*.3gp;*.gif" },
+                        { L"All files", L"*.*" },
+                 };
+                options != FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST;
+                dialog->SetFileTypes(2,filtes);
+                dialog->SetTitle(L"Open videos");
+                break;
+               }
+
+               cast DialogKind::OpenFolder:
+                  options |= FOS_PICKFOLDERS;
+                  dialog->SetTitle(L"Open folder");
+                  break;
+               case DialogKind::OpenLut: {
+                 const COMDLG_FILTERSPEC filters[] = {{L"3D LUT (*.cube)",L"*.cube"}, {L"All files", L"*.*"}};
+                 options |= FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST;
+
+                 dialog->SetFileTypes(2,filters);
+                 dialog->SetTitle(L"Open LUT");
+                 break;
+               }
+            }
+            dialog->SetOptionms(options);
+
+            const int64_t thread = static_cast<int64_t>(GetCurrentThreadId());
+            int64_t expected = 0;
+            if(worker.compare_exchange_strong(expected,thread))
+            {
+               if(SUCCEEDED(dialog->Show(nullptr)))
+               {
+                 IShellItemArray* items = nullptr;
+                 if(SUCCEEDED(dialog->GetResults(&items)))
+                 {
+                    DWORD i = 0;
+                    items->GetCount(&count);
+                    for(DWORD i = 0;i < count;i++)
+                    {
+                      IShellIttem* item = nullptr;
+                      if(FAILED(time->GetItemAt(i,&item)))
+                        continue;
+                      PWSTR path = nullptr;
+                      if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)))
+                      {
+                         paths.push_back(toUtf8(path));
+                         CotaskMemFree(path);
+                      }
+                      item->Release();
+                    }
+                    item->Release();
+                 }
+               }
+               expected = thread;
+               worker.compare_exchange_strong(expected,0);
+            }
+            dialog->Release();
+          } else {
+            std::cout << "Filedialog cannot create IFileOpenDialog";
+          }
+          if(SUCCEEDE(Init))
+            CoUninitialize();
+          return paths;
+       }
    }
  }
