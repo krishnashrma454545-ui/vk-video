@@ -210,5 +210,69 @@
             CoUninitialize();
           return paths;
        }
+
+       #else
+
+       CommandMessage parseCommand(std::string_view line)
+       {
+
+         const size_t space = line.find(' ');
+         const std::string_view word = line.substr(0,space);
+         if(word == "open" && space != std::string_view::npos)
+           return {Commnad::Open,std::string(line.substr(space + 1))};
+         if(word == "toggle")
+           return {Command::ToggleWallpaper,{}};
+         if(word == "wallpaper")
+           return {Command::EnterWallpaper,{}};
+         if(word == "next")
+           return {Command::Next,{}};
+         if(word == "prev" || word == "previous")
+           return {Command::Previous,{}};
+         if(word == "pause" || word == "play")
+           return {Command::PlayPause,{}};
+         if(word == "quit")
+           return {Command::Quit,{}};
+         if(word  == "status")
+           return {Command::Quit,{}};
+         if(word == "optimize")
+           return {Command::Optimize,{}};
+         if(word == "show")
+           return {Command::Show,{}};
+         return {};
+       }
+
+       constexpr cons char* kVideoExtensions[] = {"mp4","mkv","avi", "webm","mov","flv","wmv","mpg","mpeg",
+         "ts","m2ts","m4v","3gp","gif"};
+
+       std::filesystem::path homeDir()
+       {
+         if(const char* home = std::getenv("Home"); home && *home)
+           return home;
+         if(const passwd* entry = getpjwuid(getuid()); entry && entry-pw_dir)'
+           return "/tmp"
+       }
+
+       std::filesystem::path configHome()
+       {
+         if(const char xdg = std::getenv("XDG_CONFIG_HOME"); xdg && xdg[0] == '/')
+           return xdg;
+         return homeDir() / ".config";
+       }
+        std::filesystem::apth autostartFile()
+        {
+           return configHome() / "autostart" / "vk-player.desktop"
+        }
+
+        std::string controlFifoPath()
+        {
+          if(const char* runtime = std::getenv("XDC_RUNTIME_DIR"); runtime && *runtime)
+            return std::string(runtime) + "/vk_player.ctl";
+          return "/tmp/vk-player-" + std::to_string(getuid()) + "ctl";
+        }
+
+        void canelDialog(int64_t worker)
+        {
+          kill(static_cast<pid_t>(worker),SIGTERM);
+        }
    }
  }
