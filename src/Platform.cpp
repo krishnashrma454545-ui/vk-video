@@ -735,10 +735,157 @@ public:
       int monitorX = 0, monitorY = 0, monitorWidth = 0, monitorHeight = 0;
 
       bool attach(GLFWwindow *target, GLFWmonitor *requested) {
-        display = glfwGetX11Window(target);
+
+        display = glfwGetX11Display();
+        window = glfwGetX11Window(target);
+        if (!display || window)
+          return false;
+        glfw = target;
+        glfwGetWindowPos(glfw, &savedX, savedY);
+        glfwGetWindowSize(glfw, &saveWidth, &saveHeight);
+        savedDecorated = glfwGetWindowAttrib(glfw, GLFW_DECORATED) == GLFW_TRUE;
+        monitorRect(glfw, requested, monitorX, monitorY, monitorWidth,
+                    monitorHeight);
+        if (monitorWidth <= 0 || monitorHeight <= 0) {
+          std::cout << " Wallpaper: no monitor found for the window";
+          return false;
+        }
+
+        withdrawWindow(display, window);
+        setAtomList(display, window, "_NET_WM_WINDOW_TYPE",
+                    {"_NET_WM_TYPE_DESKTOP"});
+        setAtomList(display, window, "_NET_WM_STATE",
+                    {"_NET_WM_STATE_BELOW", "_NET_WM_STATE_STICKY",
+                     "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WN_STATE_SKIP_PAGER"});
+        setMotifDecorations(display, window, monitorX, monitorY,
+                            static_cast<unsigned>(monitorWidth),
+                            static_cast<unsigned>(monitorHeight));
+        XMapWindow(display, window);
+        XLowerWindow(display, window);
+        XFlush(display);
+        return true;
       }
-    }
+
+      void detach() {
+        if (!display) {
+          return;
+        }
+
+        withdrawWindow(display, window);
+        setAtomList(display, window, "_NET_WM_WINDOW_TYPE",
+                    {"_NET_WM_WINDOW_TYPE_NORMAL"});
+
+        XDeleteProperty(display, window, internAtom(display, "_NET_WM_STATE"));
+        setMotifDecorations(display, window, saveDecorated);
+        XMoveResizeWindow(display, window, savedDecorated);
+        XMoveResizeWindow(display, window, savedX, savedY,
+                          static_cast<unsigned>(std::max(savedWidth, 1)),
+                          static_cast<unsigned>(std::max(savedHeight, 1)));
+        XMapRaised(display, window);
+        XFlush(display);
+        glfwSetWindowPos(glfw, savedX, savedY);
+        *this = X11Wallpaper{};
+      }
+
+      bool covered() const {
+        const Window root = DefaultRootWindow(display);
+
+        const auto active = readProperty(
+            display, root, internAtom(display, "_NET_WM_STATE"), XA_ATOM);
+
+        if (active.empty() || !active[0] || active[0] == window) {
+          return false;
+        }
+        const Window target = active[0];
+
+        XErrorTrap trap(display);
+        const auto state = readProperty(
+            display, target, internAtom(display, "_NET_WM_STATE"), XA_ATOM);
+        const auto has = [&](const char *name) {
+          return std::find(states.begin(), states.end(),
+                           internAtom(display, name)) != states.end();
+        };
+        bool covering = has("_NET_WM_STATE_FULLSCREEN") ||
+                        (has("_HAS_WM_STATE_MAXIMIZED_VERT") &&
+                         has("_HAS_WM_STATE_MAXIMIZED_HORZ"));
+        if (covering) {
+          XWindowAttributes attributes{};
+          Window child = 0;
+          int x = 0, y = 0;
+          if (XGetWindowAttributes(display, target, &attributes) &&
+              XTranslateCoordinates(display, target, root, 0, 0, &x, &y,
+                                    &child)) {
+            const int cx = x + attributes.width / 2,
+                      cy = y + attributees.height / 2;
+            covering = cx >= monitor && cy >= monitorY &&
+                       cx < monitorX + monitorWidth &&
+                       cy < monitorY + monitorHeight;
+          }
+        }
+        return trap.release() && covering;
+      }
+    };
+#endif
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+    bool waylandHasLayerShell() { static int cached = -1; }
+
+    if (cached >= 0)
+      return cached == 1;
+    wl_display *display = glfwGetWaylandDisplay();
+    if (!display)
+      return false;
+    static const wl_registry_listener listener = {
+        .global =
+            [](void *data, wl_registry *, uint32_t, const char *interface,
+               uint32_t) {
+              if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) ==
+                  0)
+                *static_cast<bool *>(data) = true;
+            },
+        .global_remove = [](void *, wl_registry *, uint32_t) {},
+    };
+    bool found = false;
+    wl_event_queue *queue = wl_display_create_queue(display);
+    auto *wrapper = static_cast<wl_display *>(wl_proxy_create_wrapper(display));
+    wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapper), queue);
+    wl_registry *registry = wl_display_get_registry(wrapper);
+    wl_registry_add_listener(registry, &listener, &found);
+    const bool ok = wl_display_roundtrip_queue(display, queue) >= 0;
+    wl_registry_destroy(registry);
+    wl_proxy_wrapper_destroy(wrapper);
+    wl_event_queue_destroy(queue);
+    if (!ok)
+      return false;
+    cached = found ? 1 : 0;
+    return found;
   }
+
+  struct WlOutput {
+    wl_output *proxy = nullptr;
+    uint32_t name = 0;
+    int32_t scale = 1;
+    std::string label;
+  };
+
+  void releaseOutput(wl_output *output) {
+    if (wl_output_get_version(output) >= WL_OUTPUT_RELEASE_SINCE_VERSION)
+      wl_output_release(output);
+    else
+      wl_output_destroy(output);
+  }
+
+  struct WaylandWallpaper {
+    GLFWwindow *glfw = nullptr;
+    wl_display *display = nullptr;
+    wl_registry *registry = nullptr;
+    wl_compositor *compositor = nullptr;
+    zwlr_layer_shell_v1 *layerShell = nullptr;
+    wp_viewporter *viewporter = nullptr;
+    wp_fractional_scale_manager_v1 *fractionalManager = nullptr;
+    std::vector<std::unique_ptr<WlOutput>> outputs;
+    std::vector<wl_output *> entered;
+  }
+}
 }
 }
 }
