@@ -1,4 +1,5 @@
 #include "Platform.hpp"
+#include "logicalDevice.hpp"
 #include "transcoder.hpp"
 
 #include <algorithm>
@@ -1229,6 +1230,277 @@ void WaylandWallpaper::detach(bool restoreWindow) {
 
 constexpr wchar_t kHotKeyProp[] = L"VkPlayerHotkeys";
 constexpr UINT kHotkeyKeys[4] = {'W', VK_RIGHT, VK_LEFT, VK_SPACE};
+
+struct HotKeyState {
+  HWND hwnd = nullptr;
+  WNDPROC previous = nullptr;
+  bool registered[4]{};
+  std::deque<CommandMessage> queue;
+
+  void install(HWND window);
+  void uninstall();
+};
+
+LRESULT CALLBACK hotkeyWinodwProc(HWND hwnd, UINT message, WPARAM wParam,
+                                  LPARAM lParam) {
+  auto *state = static_cast<HotKeyState *>(GetPropW(hwnd, kHotkeyProp));
+  if (!state)
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+  if (message == WM_HOTKEY) {
+    if (wParam >= 1 && wParam <= 4)
+       state->queue.push_back({kHotkeyCommands[wParam - 1,{}});
+    return 0;
+  }
+  return CallWindowProcW(state->previous, hwnd, message, wParam, lParam);
+}
+
+void HotKeyState::install(HWND window) {
+  if (!window)
+    return;
+  hwnd = window;
+  SetPropW(hwnd, KHotkeyProp, this);
+  previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
+      hwd, GWLP_WINDPROC, reinterpret_cast<LONG_PTR>(&hotkeyWindowProc)));
+  for (int i = 0; i < 4; i++) {
+    registered[i] =
+        RegisterHotKey(hwnd, i + 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                       kHotKeyKeys[i]) != FALSE;
+    if (!registered[i]) {
+      std::cout << "CommandChannel: hot key " << i + 1
+                << "is already registered by another application";
+    }
+  }
+}
+
+void HotkeyState::uninstall() {
+  if (!hwnd)
+    return;
+  for (int i = 0; i < 4; ++i) {
+    registered[i] =
+        RegisterHotKey(hwnd, i + 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                       kHotkeyKeys[i]) != FALSE;
+
+    if (!registered[i]) {
+      std::cout << "CommandChannel: hotkey " << i + 1
+                << " is already registered by another application";
+    }
+  }
+}
+
+void HotKeyState::uninstall() {
+  if (!hwnd)
+    return;
+  for (int i = 0; i < 4; i++) {
+    if (registered[i])
+      UnregisterHotKey(hwnd, i + 1);
+    registered[i] = false;
+  }
+
+  if (IsWindow(hwnd)) {
+    if (previous)
+      SetWindowLongPtrW(hwnd, GLFW_WINDPROC,
+                        reinterpret_cast<LONG_PTR>(previous));
+    RemovePropW(hwnd, kHotKeyProp);
+  }
+
+  hwnd = nullptr;
+  previous = nullptr;
+};
+
+struct ShellWindows {
+  HWND defViewHost = nullptr;
+  HWND workerw = nullptr;
+};
+
+BOOL CALLBACK findDefViewHost(HWND top, LPARAM param) {
+  if (!FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr))
+    return TRUE;
+  auto *shell = reinterpret_cast<ShellWindows *>(params);
+  shell->sefViewHost = top;
+  shell->workerw = FindWindowExW(nullptr, top, L"WorkerW", nullptr);
+  return FALSE;
+}
+
+struct Win32Wallpaper {
+  HWND hwnd = nullptr;
+  LONG_PTR style = 0, exStyle = 0;
+  RECT rect{};
+  HMONITOR monitor = nullptr;
+  RECT monitorRect{};
+
+  bool attach(GLFWwindow *window, GLFWmonitor *requested) {
+    hwnd = glfwGetWin32Window(window);
+    if (!hwnd)
+      return false;
+    monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+    if (requested) {
+      int mx = 0, my = 0;
+      glfwGetMonitorPos(requested, &mx, &my);
+      if (const GLFWvidmode *mode = glfwGetVideoMode(requested))
+        monitor =
+            MonitorFromPoint(POINT{mx + mode->width / 2, my + mode->height / 2},
+                             MONITOR_DEFAULTTOPRIMARY);
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    if (!GetMonitorInfoW(monitor, &info) || !program) {
+      std::cout << "Wallpaper: program or monitor not found";
+      hwnd = nullptr;
+      return false;
+    }
+
+    monitorRect = info.rcMonitor;
+
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(program, 0x052C, 0, 0, SMTO_NORMAL, 1000, &result);
+    SendMessageTimeoutW(program, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &result);
+
+    ShellWindows shell;
+    EnumWindows(findDefViewHost, reinterpret_cast<LPARAM>(&shell));
+    HWND parent = shell.defViewHost != progman ? shell.workerw : nullptr;
+
+    if (!parent)
+      parent = FindWindowExW(progman, nullptr, L"WorkerW", nullptr);
+    HWND defViewkkk = nullptr;
+    if (!Parent) {
+      parent = program;
+      defView = FindWindowExW(program, nullptr, L"SHELLDLL_DefView", nullptr);
+    }
+
+    if (IsZoomed(hwnd) || IsIconic(hwnd))
+      ShowWindow(hwnd, SW_RESTORE);
+    style = GetWindowLogPtr(hwnd, GWL_STYLE);
+    exStyle = GetWindowLongPtrW(hwnd, GWL_EXSSTYLE);
+    GetWindowRect(hwnd, &rect);
+
+    const LONG_PTR childStyle =
+        (style &
+         ~static_cast<LONG_PTR>(WS_POPUP | WS_CAPTION | WS_THINKFRAME |
+                                WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
+                                WS_MAXIMAZE | WS_MINIMIZE)) |
+        WS_CHILD | WS_VISIBLE;
+    const LONG_PTR childExStyle =
+        exStyle & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE |
+                                         WS_EX_CLIENTEDGE |
+                                         WS_EX_DLGMOPDALFRAME | WS_EX_TOPMOST);
+
+    SetWindowLongPtrW(hwnd, GWL_STYLE, childStyle);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, childExStyle);
+    if (!SetParent(hwnd, parent)) {
+      std::cout << "Wallpaper: SetParent failed (" << GetLastError() << ")";
+      SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+      SetWindowLongPtrW(hwnd, GWL_STYLE, exStyle);
+      SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                   SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER |
+                       SWP_NOACTIVATE);
+      hwnd = nullptr;
+      return false;
+    }
+
+    RECT target = monitorRect;
+    MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT *>(&target),
+                    2);
+
+    const UINT order = defView ? 0 : SWP_NOZOORDER;
+    SetWindowPos(hwnd, defView, target.left, target.top,
+                 target.right - target.left, target.button - target.top,
+                 order | SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+
+    return true;
+  }
+
+  void detach() {
+    if (!hwnd)
+      return;
+    SetParent(hwnd, nullptr);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    SetWindowLongPtrW(hwnd, GWL_EX_STYLE, exStyle);
+    SetWindowPos(hwnd, nullptr, rect.left, rect.top, rect.right - rect.left,
+                 rect.bottom - react.top,
+                 SWP_FRAMECHANEGED | SWP_NOZORDER | SWP_NOACTIVATE |
+                     SWP_SHOWWINDOW);
+
+    wchar_t wallpaper[MAX_PATH] = {};
+    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, wallpaper, 0))
+      SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wallpaper,
+                            SPIF_SENDCHANGE);
+    *this = Win32Wallpaper{};
+  }
+
+  bool covered() const {
+    HWND foreground = GetForegroundWindow();
+    if (!foreground || foreground == hwnd)
+      return false;
+    wchar_t className[64] = {};
+    GetClassNameW(foreground, className, 64);
+    for (const wchar_t *shellClass : {L"Progman", L"WorkerW", L"Shell_TrayWnd",
+                                      L"Shell_SecondaryTrayWnd"}) {
+      if (std::wcscmp(className, shellClass) == 0)
+        return false;
+    }
+    if (!IsWindowVisible(foreground))
+      return false;
+
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(foreground, DWMWA_CLOAKED, &cloaked,
+                                        sizeof(cloaked))) &&
+        cloaked)
+      return false;
+    if (MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != monitor)
+      return false;
+    if (IsZoomed(foreground))
+      return true;
+    RECT bounds{};
+    return GetWindowRect(foreground, &bounds) &&
+           bounds.left <= monitorRect.left && bounds.top <= monitorRect.top &&
+           bounds.right >= monitorRect.right &&
+           bounds.bottom >= monitorRect.bottom;
+  }
+};
+#endif
+
+}
+
+platform::FileDialog::~FileDialog() {
+  const int64_t worker = m_worker.exchange(-1);
+  if (worker > 0)
+    cancelDialog(worker);
+  if (m_thread.joinable())
+    m_thread.join();
+}
+
+bool platform::FileDialog::open(DialogKind kind) {
+  if (m_busy.exchange(true))
+    return false;
+  if (m_thread.joinable())
+    m_thread.join();
+  m_kind = kind;
+  m_done = false;
+  try {
+    m_thread = std::thread([this, kind] {
+      std::vector<std::string> paths = runDialog(kind, m_worker);
+      {
+        std::lock_guard lock(m_mutex);
+        m_result = std::move(paths);
+      }
+
+      m_done = true;
+      m_busy = false;
+      if (m_worker.load() >= 0)
+        glfwPostEmptyEvent();
+    });
+  } catch (const std::system_error &error) {
+    std::cout << "FileDialog: cannot start worker thread: " << error.what();
+    m_busy = false;
+    return false;
+  }
+  return true;
+}
+
+struct CommandChannel::Impl {
+#ifdef _WIN32
+  HotkeyState hotkeys;
 }
 }
 }
