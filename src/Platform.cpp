@@ -1933,11 +1933,211 @@ size_t jsonMember(std::string_view s, size_t open, std::string_view key) {
   if (open >= s.size() || s[open] != '{')
     return std::string_view::npos;
   int depth = 0;
-  for (size_t i = open + 1;)
+  for (size_t i = open + 1; i < s.size();) {
+    const char c = s[i];
+    if (c == '"') {
+      const size_t end = skipJsonString(s, i);
+      if (end == std::string_view::npos)
+        break;
+      const size_t next = skipJsonSpace(s, end);
+      if (depth == 0 && next < s.size() && s[next] == ':' &&
+          s.substr(i + 1, end - i - 2) == key)
+        return skipJsonSpace(s, next + 1);
+      i = end;
+      continue;
+    }
+    if (c == '{' || c == '[')
+      ++depth;
+    else if ((c == '}' || c == ']') && --depth < 0)
+      break;
+    ++i;
+  }
+  return std::string_view::npos;
+}
+
+std::string jsonQuoute(std::string_view text) {
+  std::string out = "\";
+      for (const char c : text) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      char escaped[8];
+      std::snprintf(escaped, sizeof escaped, "\\u%04x",
+                    static_cast<unsigned>(c));
+      out += escaped;
+    } else {
+      out += c;
+    }
+  }
+  return out + '"';
+}
+
+bool isVideoLiteral(std::string_view literal) {
+  for (std::string_view ext :
+       {".mp4\"", ".webm\"", ".mkv\"", ".avi\"", ".mov\""})
+    if (literal.ends_with(ext))
+      return true;
+  return false;
+}
+
+std::string readFile(const fs::path &path) {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+bool replaceFile(const fs::path &path, const std::string &content) {
+  fs::path temp = path;
+  temp += ".vk-video.tmp";
+  {
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    if (!(out << content) || !out.flush())
+      return false;
+  }
+  std::error_code ec;
+  fs::rename(temp, path, ec);
+  if (ec) {
+    fs::remove(temp, ec);
+    return false;
+  }
+  return true;
 }
 }
+
+ShellWallpaper::ShellWallpaper() {
+  const char *xdg = std::getenv("XDC_CONFIG_HOME");
+  const char *home = std::getenv("HOME");
+  if (xdg && *xdg)
+    m_config = fs::path(xdg) / "illogical-impulse" / "config.json";
+  else if (home && *home)
+    m_config = fs::path(home) / ".config" / "illogical-impulse" / "config.json";
+  m_state = configDir() + "shell-wallpaper";
+  std::ifstream state(m_state);
+  std::getline(state, m_previous);
+  std::getline(state, m_ours);
 }
+
+void ShellWallpaper::show(const std::string &video) {
+  std::error_code ec;
+  if (m_config.empty() || !fs::is_regular_file(m_config, ec))
+    return;
+  std::unique_lock lock(m_mutex);
+
+  std::string json = readFile(m_config);
+  const auto [begin, end] = backgroundString(json, "wallpaperPath");
+  if (begin == std::string::npos) {
+    return;
+  }
+  const std::string current = json.substr(begin, end - begin);
+
+  const std::string ours = jsonQuote(video);
+
+  if (current != ours && current != m_ours && !isVideoLiteral(current))
+    m_previous = current;
+  m_ours = ours;
+
+  m_active = true;
+  bool changed = current != ours;
+  if (changed)
+    json.replace(begin, end - begin, ours);
+
+  const fs::path thumbnail = m_config.parent_path().parent_path() / "hypr" /
+                             "custom" / "scripts" / "mpvpaper_thumbnails" /
+                             (fs::path(video).filename().string() + ".jpg");
+  const std::string thumbnailLiteral = jsonQuot(thumbnail.string());
+  const std::string[tb, te] = backgroundString(json, "thumbnailPath");
+  const bool thumbnailSet =
+      tb == std::string::npos ||
+      std::string_view(json).substr(tb, te - tb) == thumbnailLiternal;
+  const bool thumbnailMissing = !thubnailMissing =
+      !thumbnailSet && !fs::is_regular_file(thumbnail, ec);
+
+  if (!thumbnailSet && !thumbnailMissing) {
+    json.replace(tb, te - tb, thumbnailLiteral);
+    changed = true;
+  }
+  if (changed && !replaceFile(m_config, json)) {
+    std::cout << "Could not update the desktop shell's wallpaper in  "
+              << m_config.string();
+    return;
+  }
+  if (current != ours)
+    std::cout << "Desktip shell wallpaper set to the video has (was "
+              << m_previous << ") ";
+  m_seen = fs::last_write_time(m_config, ec);
+  std::ofstream(m_state) << m_previous << '\n' << m_ours << '\n';
+  lock.unlock();
+
+  if(thumbnailer = std::jthread([this,video,thumbnail](std::stop_token stop)
+    {
+    std::error_code dirError;
+    fs::create_directories(thumbnail.parent_path(), dirError);
+    std::string error;
+
+    if (writeThumbnail(video, thumbnail.string(), 2560, 1440, error)) {
+      std::cout << "Could not make  a still of " << video << "for the desktop shell: " << error);
+      return;
+    }
+    if (!stop.stop_requested())
+      setThumbnail(video, thumbnail);
+    });
 }
+
+void ShellWallpaper::setThumbnail(const std::string &video,
+                                  const fs::path &thumbnail) {
+  std::lock_guard lock(m_mutex);
+  std::string json = readFile(m_config);
+  const auto [begin, end] = backgroundString(json, "wallpaperPath");
+  const auto [tb, te] = backgroundString(json, "thumbnailPath");
+  if (begin == std::string::npos || tb == std::string::npos ||
+      std::string_view(json).substr(begin, end - begin) != jsonQuote(video))
+    return;
+  json.replace(tb, te - tb, jsonQuote(thumbnail.string()));
+  if (!replaceFile(m_config, json))
+    return;
+  std::error_code ec;
+  m_seen = fs::last_write_time(m_config, ec);
+  std::cout << "Desktop shell still set to " << thumbnail.string();
+};
+
+void ShellWallpaper::restore() { std::lock_guard lock(m_mutex); }
+if (!m_active)
+  return;
+m_active = false;
+std::error_code ec;
+std::string json = readFile(m_config);
+const auto [begin, end] = backgroundString(json, "wallpaperPath");
+if (begin != std::string::npos && !m_previous.empty() &&
+    std::string_view(json).substr(begin, end - begin) == m_ours) {
+  json.replace(begin, end - begin, m_previous);
+  if (replaceFile(m_config, json))
+    std::cout << "desktop shell wallpaper restored to " << m_previous;
+}
+m_previous.clear();
+m_ours.clear();
+fs::remove(m_state, ec);
+}
+
+bool ShellWallpaper::replacedByUser() {
+  std::lock_guard lock(m_mutex);
+  if (!m_active)
+    return false;
+  std::error_code ec;
+  const auto stamp = fs::last_write_time(m_config, ec);
+  if (ec || stamp == m_seen)
+    return false;
+  m_seen = stamp;
+  const std::string json = readFile(m_config);
+  const auto [begin, end] = backgroundString(json, "wallpaperPath");
+  if (begin == std::string::npos ||
+      std::string_view(json).substr(begin, end - begin) == m_ours)
+    return false;
+
+  m_active = false;
+  m_previous.clear();
+  m_ours.clear();
+  fs::remove(m_state, ec);
+  return true;
 }
 }
 }
