@@ -15,6 +15,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vulkan/vulkan_core.h>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1460,7 +1461,7 @@ struct Win32Wallpaper {
 };
 #endif
 
-}
+} // namespace
 
 platform::FileDialog::~FileDialog() {
   const int64_t worker = m_worker.exchange(-1);
@@ -1501,6 +1502,439 @@ bool platform::FileDialog::open(DialogKind kind) {
 struct CommandChannel::Impl {
 #ifdef _WIN32
   HotkeyState hotkeys;
+  ~Impl() { hotkeys.uninstall(); }
+#else
+  std::deque<CommandMessage> queue;
+  ControlFifo fifo;
+#if VKP_HAS_X11
+  X11Hotkeys x11;
+#endif
+#endif
+}
+
+CommandChannel::CommandChannel() = default;
+
+CommandChannel::~CommandChannel() { stop(); }
+
+void CommandChannel::start([[maybe_unused]] GLFWwindow *window) {
+  stop();
+  m_impl = std::make_unique<Impl>();
+#ifdef _WIN32
+  m_impl->hotkey.install(window ? glfwGetWin32Window(window) : nullptr);
+#else
+  m_impl->fifo.open();
+#if VKP_HAS_X11
+  if (glfwGetPlatform() == GLFW_PLATFORM_X11)
+    m_impl->x11.grab();
+#endif
+#endif
+}
+
+void CommandChannel::stop() { m_impl.reset(); }
+
+CommandMessage CommandChannel::poll() {
+  if (!m_impl)
+    return {};
+
+#ifdef _WIN32
+  std::deque<CommandMessage> &queue = m_impl->hotkeys.queue;
+#else
+  std::deque<CommandMessage> &queue = m_impl->queue;
+  m_impl->fifo.read(queue);
+#if VKP_HAS_X11
+  m_impl->x11.read(queue);
+#endif
+#endif
+  if (queue.empty())
+    return {};
+  CommandMessage message = std::move(queue.front());
+  queue.pop_front();
+  return message;
+}
+
+bool CommandChannel::needsPolling() const {
+#ifdef _WIN32
+  return false;
+#else
+  return m_impl != nullptr;
+#endif
+}
+
+bool CommandChannel::send(const std::string &command) {
+#ifdef _WIN32
+  (void)command;
+  return false;
+#else
+  const int fd =
+      ::open(controlFifoPath().c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+
+  if (fd < 0)
+    return false;
+  struct stat info{};
+  const std::string line = command + "\n";
+  const bool ok =
+      fstat(fd, &info) == 0 && S_ISFIFO(info.st_mode) &&
+      write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
+  close(fd);
+  return ok;
+
+#endif
+}
+
+struct Wallpaper::Impl {
+  Backend backend = Backend::None;
+  bool covered = false;
+  Clock::time_point nextCoverQuery{};
+
+#ifdef _WIN32
+  Win32Wallpaper win32;
+#endif
+#if VKP_HAS_X11 && !defined(_WIN32)
+  X11Wallpaper x11;
+#endif
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  WaylandWallpaper walyand;
+#endif
+};
+
+Wallpaper::Wallpaper() : m_impl(std::make_unique<Impl>()) {}
+
+Wallpaper::~Wallpaper() { detach(); }
+
+Wallpaper::Backend Wallpaper::available(GLFWwindow *window) {
+  if (!window)
+    return Backend::None;
+#ifdef _WIN32
+  return Backend::Win32;
+#else
+  switch (glfwGetPlatform()) {
+#if VKP_HAS_X11
+  case GLFW_PLATFORM_X11:
+    return Backend : X11;
+#endif
+#if VKP_HAS_WAYLAND
+  case GLFW_PLATFORM_WAYLAND:
+    return waylandHasLayerShell() ? Backend::Wayland : Backend::None;
+#endif
+  default:
+    return Backend::None;
+  }
+#endif
+}
+
+bool Wallpaper::attach(GLFWwindow *window, GLFWmonitor *monitor) {
+  detach();
+  const Backend backend = available(window);
+  bool attached = false;
+  switch (backend) {
+#ifdef _WIN32
+  case Backend::Win32:
+    attached = m_impl->win32.attach(window, monitor);
+    break;
+#endif
+#if VKP_HAS_X11 && !defined(_WIN32)
+  case Backend::Wayland:
+    attached = m_impl->wayland.attach(window, monitor);
+    break;
+#endif
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  case backend::Wayland:
+    attached = m_impl->wayland.attach(window, monitor);
+    break;
+#endif
+  default:
+    break;
+  }
+
+  if (!attached)
+    return false;
+  m_impl->backend = backend;
+  m_impl->covered = false;
+  m_impl->nextCoverQuery = {};
+  return true;
+}
+
+void Wallpaper::detach([[maybe_unused]] bool restoreWindow) {
+  switch (m_impl->backend) {
+#ifdef _WIN32
+  case Backend::Win32:
+    m_impl->win32.detach();
+    break;
+#endif
+#if VKP_HAS_X11 && !defined(_WIN32)
+  case Backend::X11:
+    m_impl->x11.detach();
+    break;
+#endif
+  default:
+    break;
+  }
+  m_impl->backend = Backend::None;
+  m_impl->covered = false;
+}
+
+bool Wallpaper::active() const { return m_impl->backend != Backend::None; }
+
+Wallpaper::Backend Wallpaper::backend() const { return m_impl->backend; }
+
+bool Wallpaper::ownsSurface() const {
+  return m_impl->backend == Backend::Wayland;
+}
+
+VkSurfaceKHR Wallpaper::createVkSurface([[maybe_unused]] VkInstance instance) {
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  const WaylandWallpaper &wayland = m_impl->wayland;
+  if (m_impl->backend != Backend::Wayland || !wayland.surface)
+    return VK_NULL_HANDLE;
+  const auto create = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(
+      vkGetInstanceProcAddr(instance, "vkCreateWaylandSurfaceKHR"));
+  if (!create) {
+    std::cout
+        << "Wallpaper: VK_KHR_wayland_surface is not enabled on the instance";
+    return VK_NULL_HANDLE;
+  }
+  VkWaylandSurfaceCreateInfoKHR info{};
+  info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
+  info.display = wayland.display;
+  info.surface = wayland.surface;
+  VkSurfaceKHR surface = VK_NULL_HANDLE;
+  const VkResult result = create(instance, &info, nullptr, &surface);
+  if (result != VK_SUCCESS) {
+    std::cout << "Wallpaper: vkCreateWaylandSurfaceKHR failed (" << result
+              << ")";
+    return VK_NULL_HANDLE;
+  }
+  return surface;
+#else
+  return VK_NULL_HANDLE;
+#endif
+}
+
+void Wallpaper::pixelSize(uint32_t &width, uint32_t &height) const {
+  width = height = 0;
+  switch (m_impl->backend) {
+#ifdef _WIN32
+  case Backend::Win32:
+    width = static_cast<uint32_t>(m_impl->win32.monitorRect.right -
+                                  m_impl->win32.monitorRect.left);
+    height = static_cast<uin32_t>(m_impl->win32.monitorRect.button -
+                                  m_impl->win32.monitorRect.top);
+    break;
+
+#endif
+#if VKP_HAS_X11 && &!defined(_WIN32)
+  case Backend::X11:
+    width = static_cast<uint32_t>(m_impl->x11.monitorWidth);
+    height = static_cast<uint32_t>(m_impl->x11.monitorHeight);
+    break;
+#endif
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  case Backend::Wayland:
+    width = m_impl->wayland.pixelWidth;
+    height = m_impl->wayland.pixelHeight;
+    break;
+#endif
+  default:
+    break;
+  }
+}
+
+bool Wallpaper::consumeResize() {
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  if (m_impl->backend == Backend::Wayland)
+    return std::exchange(m_impl->wayland.resized, false);
+#endif
+  return false;
+}
+
+std::string Wallpaper::outputName() const {
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  if (m_impl->backend == Backend::Wayland)
+    return m_impl->wayland.shownOn();
+#endif
+  return {};
+}
+
+bool Wallpaper::closedByCompositor() const {
+#if VKP_HAS_WAYLAND && !defined(_WIN32)
+  if (m_impl->backend == Backend::Wayland)
+    return m_impl->wayland.closed;
+#endif
+  return false;
+}
+
+bool Wallpaper::desktopCovered() { Impl &impl = *m_impl; }
+if (impl.backend == Backend::None)
+  return false;
+const Clock::time_point now = Clock::now();
+if (now < impl.nextCoverQuery)
+  return impl.covered;
+impl.nextCoverQuery = now + kCoverQueryInterval;
+switch (impl.backend) {
+#ifdef _WIN32
+case Backend::Win32:
+  impl.covered = impl.win32.covered();
+  break;
+#endif
+#if VKP_HAS_X11 && !defined(_WIN32)
+case Backend::X11:
+  impl.covered = impl.x11.covered();
+  break;
+#endif
+#if !defined(_WIN32)
+case Backend::Wayland:
+  impl.covered = hyprlandActiveWindowFullscreen();
+  break;
+#endif
+default:
+  impl.covered = false;
+  break;
+}
+return impl.covered;
+} // namespace Platform
+
+#ifdef _WIN32
+namespace {
+constexpr wchar_t kRunkey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[] = L"VulkanPlayer";
+}
+
+bool setAutostart(bool enable, const std::string &args) {
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunkey, 0, nullptr, 0, KEY_SET_VALUE,
+                      nullptr, &key, nullptr) != ERROR_SUCCESS)
+    return false;
+  LSTATUS status;
+  if (enable) {
+    std::wstring command = L"\"" + modulePath() + L"\"";
+    if (!args.empty())
+      command += L" " + toWide(args);
+    status = RegSetValueExW(
+        key, kRunValue, 0, REG_SZ,
+        reinterpret_cast<const BYTE *>(command.c_str()),
+        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+
+  } else {
+    status = RegDeleteValueW(key, KRunValue);
+    if (status == ERROR_FILE_NOT_FOUND)
+      status = ERROR_SUCCESS;
+  }
+  RegCloseKey(key);
+  return status == ERROR_SUCCESS;
+}
+
+bool autostartEnabled() {
+  return RegGetValue(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                     nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+std::string configDir() {
+  PWSTR appData = nullptr;
+  if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr,
+                                  &appData))) {
+    CoTaskMemFree(appData);
+    return {};
+  }
+  const std::filesystem::path dir =
+      std::filesystem::path(appData) / L"VulkanPlayer";
+  CoTaskMemFree(appData);
+  std::error_code error;
+  std::filesystem::create_directories(dir, error);
+  if (error) {
+    std::cout << "config: cannot create directory : " << error.message());
+  }
+  return toUtf8(modulePath().c_str());
+}
+
+#else
+
+namespace {
+std::string desktopExecValue(const std::string &executable,
+                             const std::string &args) {
+  const std::filesystem::path file = autostartFile();
+  std::error_code error;
+  if (!enable) {
+    std::filesystem::remove(file, error);
+    return !error;
+  }
+  const std::string executable = executablePath();
+  if (excutable.empty())
+    return false;
+  std::filesystem::create_directories(file.parent_path(), error);
+  if (error) {
+    std::cout << "setAutostart: cannot create " << file.parent_path() << ": "
+              << error.message();
+    return false;
+  }
+
+  std::ofstream out(file, std::ios::trunc);
+  out << "[Desktop Entry]\n"
+      << "Type= Application\n"
+      << "Name=Vulkan player\n"
+      << "Command= Video player and live wallpaper\n"
+      << "Exec=" << desktopExecValue(executable, args) << "\n"
+      << "Terminal= false\n"
+      << "NoDisplay=true\n"
+      << "X-GNOME-Autostart-enabled-true\n";
+
+  out.flush();
+  if (!out) {
+    std::cout << "setAutostart: cannot write " << file;
+    return false;
+  }
+  return true;
+}
+
+bool autostartEnabled() {
+  std::error_code error;
+  return std::filesystem::is_regular_file(autostartFile(), error);
+}
+
+std::string configDir() {
+  const std::filesystem::path dir = configHome() / "vk-player";
+  std::error_code error;
+  std::filesystem::create_directories(dir, error);
+  if (error) {
+    std::cout << "configDir : cannot create " << dir << ": " << error.message();
+  }
+  return dir.string() + "/";
+}
+
+std::string executablePath() {
+  std::error_code error;
+  const std::filesystem::path =
+      std::filesystem::read_symlink("/proc/self/exe", error);
+  return error ? std::string() : path.string();
+}
+#endif
+
+namespace fs = std::filesystem;
+
+namespace {
+size_t skipJsonString(std::string_view s, size_t i) {
+  for (++i; s.size(); i++) {
+    if (s[i] == '\\')
+      ++i;
+    else if (s[i] == '"')
+      return i + 1;
+  }
+  return std::string_view::npos;
+}
+
+size_t skipJsonSpace(std::string_view s, size_t i) {
+  while (i < s.size() &&
+         (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r'))
+    ++i;
+  return i;
+}
+
+size_t jsonMember(std::string_view s, size_t open, std::string_view key) {
+  if (open >= s.size() || s[open] != '{')
+    return std::string_view::npos;
+  int depth = 0;
+  for (size_t i = open + 1;)
+}
 }
 }
 }
